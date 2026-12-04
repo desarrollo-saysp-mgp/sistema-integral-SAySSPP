@@ -298,11 +298,12 @@ function SaveButton({ editing }: { editing: boolean }) {
   );
 }
 
-export function InterventionForm({ row, options, action, error }: {
+export function InterventionForm({ row, options, action, error, returnTo }: {
   row?: Row;
   options: Option[];
   action: (data: FormData) => Promise<void>;
   error?: string;
+  returnTo?: string;
 }) {
   const choices = (category: string) => options.filter(v => v.categoria === category).map(v => v.valor);
   return (
@@ -314,6 +315,11 @@ export function InterventionForm({ row, options, action, error }: {
       <CardContent className="pt-6">
         {error && <div role="alert" className="mb-5 rounded-xl border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800 dark:bg-rose-950 dark:text-rose-200">{error}</div>}
         <form action={action} className="space-y-7">
+          <input
+            type="hidden"
+            name="returnTo"
+            value={returnTo ?? INTERVENTIONS_BASE}
+          />
           <div className="space-y-4">
             <h2 className="border-l-[3px] border-[#00A27F] pl-3 text-sm font-semibold">Datos de la solicitud</h2>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -338,7 +344,7 @@ export function InterventionForm({ row, options, action, error }: {
             </div>
           </div>
           <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-end">
-            <Button asChild type="button" variant="outline" className="rounded-xl"><Link href={INTERVENTIONS_BASE}>Cancelar</Link></Button>
+            <Button asChild type="button" variant="outline" className="rounded-xl"><Link href={returnTo ?? INTERVENTIONS_BASE}>Cancelar</Link></Button>
             <SaveButton editing={Boolean(row)} />
           </div>
         </form>

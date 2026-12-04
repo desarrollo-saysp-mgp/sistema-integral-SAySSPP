@@ -480,6 +480,7 @@ export default async function SolicitudIntervencionesPage({
   }
 
   const filters = { q, tipo, estado, anio, orden };
+  const returnTo = buildUrl(filters, page);
 
   const hasFilters = Boolean(q || tipo || estado || anio);
 
@@ -1045,7 +1046,7 @@ export default async function SolicitudIntervencionesPage({
 
                             <div className="flex items-center gap-3 whitespace-nowrap">
 
-                              <EditInterventionLink href={`${BASE_URL}/${item.id}/editar`} />
+                              <EditInterventionLink href={`${BASE_URL}/${item.id}/editar?returnTo=${encodeURIComponent(returnTo)}`} />
 
                               <DeleteInterventionButton id={item.id} expediente={show(item.expediente)} nombre={show(item.nombre_apellido)} />
 
@@ -1125,7 +1126,7 @@ export default async function SolicitudIntervencionesPage({
 
                       <div className="mt-3 flex flex-wrap items-center gap-4">
 
-                        <EditInterventionLink href={`${BASE_URL}/${item.id}/editar`} mobile />
+                        <EditInterventionLink href={`${BASE_URL}/${item.id}/editar?returnTo=${encodeURIComponent(returnTo)}`} mobile />
 
                         <DeleteInterventionButton id={item.id} expediente={show(item.expediente)} nombre={show(item.nombre_apellido)} />
 

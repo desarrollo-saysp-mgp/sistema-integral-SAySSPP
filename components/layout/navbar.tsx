@@ -199,7 +199,7 @@ export function Navbar() {
       : isLucasBelliardo
         ? "DirectorArbolado"
         : isServiciosPublicosUser
-          ? "DirectorServiciosPublicos"
+          ? "Servicios Públicos"
           : isMatiasCalmels
             ? "DirectorZyV"
             : profile?.role || "";

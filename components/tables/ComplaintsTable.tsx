@@ -318,7 +318,13 @@ export function ComplaintsTable({
       .trim()
       .toLowerCase() === GIRSU_EMAIL;
 
-  const isReadOnly = profile?.role === "AdminLectura" || isGirsuUser;
+  // El permiso individual se combina con las restricciones existentes por rol.
+  // Se castea para mantener compatibilidad si el tipo User aún no declara is_readonly.
+  const isUserReadOnly =
+    (profile as (User & { is_readonly?: boolean }) | null)?.is_readonly === true;
+
+  const isReadOnly =
+    profile?.role === "AdminLectura" || isGirsuUser || isUserReadOnly;
   const isArboladoUser = profile?.role === "ReclamosArbolado";
   const isZyVUser = profile?.role === "ReclamosZyV";
   const isServiciosPublicosUser =
@@ -341,7 +347,8 @@ export function ComplaintsTable({
     profile?.role === "Reclamos";
 
   const canEditResolutionFollowupCall =
-    profile?.role === "Admin" || profile?.role === "Reclamos";
+    !isReadOnly &&
+    (profile?.role === "Admin" || profile?.role === "Reclamos");
 
   const canSendWhatsApp =
     isServiciosPublicosUser ||
@@ -613,6 +620,8 @@ export function ComplaintsTable({
     complaint: ComplaintWithDetails,
     options?: { forceResolved?: boolean },
   ) => {
+    if (isReadOnly) return;
+
     const currentDate = getResolutionDateValue(complaint);
     const currentTracking = getSPTrackingData(complaint);
 
@@ -876,6 +885,7 @@ export function ComplaintsTable({
   };
 
   const handleEdit = (complaintId: number) => {
+    if (isReadOnly || !canEditComplaint) return;
     router.push(`/dashboard/complaints/${complaintId}`);
   };
 
@@ -1852,7 +1862,7 @@ export function ComplaintsTable({
                         Ver
                       </Button>
 
-                      {!isArboladoUser && !isZyVUser && (
+                      {!isArboladoUser && !isZyVUser && !isReadOnly && (
                         <Button
                           variant="outline"
                           size="sm"
@@ -2096,7 +2106,7 @@ export function ComplaintsTable({
                         <Eye className="h-4 w-4" />
                       </Button>
 
-                      {!isArboladoUser && !isZyVUser && (
+                      {!isArboladoUser && !isZyVUser && !isReadOnly && (
                         <Button
                           variant="ghost"
                           size="sm"
@@ -2386,7 +2396,7 @@ export function ComplaintsTable({
         </>
       )}
 
-      {resolutionModalComplaint && (
+      {resolutionModalComplaint && !isReadOnly && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
           <div className="w-full max-w-lg rounded-2xl border bg-background p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-4">

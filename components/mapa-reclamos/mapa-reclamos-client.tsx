@@ -350,6 +350,9 @@ export default function MapaReclamosClient({ area }: { area: string }) {
 
   const [fullscreen, setFullscreen] = useState(false);
 
+  // iPhone: modo expandido por CSS cuando no hay Fullscreen API para elementos.
+  const [iosFullscreen, setIosFullscreen] = useState(false);
+
   const busy = useRef(false);
 
 
@@ -438,13 +441,29 @@ export default function MapaReclamosClient({ area }: { area: string }) {
 
   useEffect(() => {
 
-    const handler = () => setFullscreen(document.fullscreenElement === wrapper.current);
+    // En iPhone el modo CSS no genera el evento fullscreenchange.
+    const handler = () => {
+      if (!iosFullscreen) {
+        setFullscreen(document.fullscreenElement === wrapper.current);
+      }
+    };
 
     document.addEventListener("fullscreenchange", handler);
-
     return () => document.removeEventListener("fullscreenchange", handler);
 
-  }, []);
+  }, [iosFullscreen]);
+
+  useEffect(() => {
+    if (!iosFullscreen) return;
+
+    // Impide desplazar la página detrás del mapa expandido en iPhone.
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, [iosFullscreen]);
 
 
 
@@ -531,13 +550,26 @@ export default function MapaReclamosClient({ area }: { area: string }) {
 
 
   const toggleFullscreen = async () => {
-
     if (!wrapper.current) return;
 
-    if (document.fullscreenElement) await document.exitFullscreen();
+    // Solo para iPhone (incluido Chrome iOS): usar pantalla expandida CSS.
+    // El resto de dispositivos sigue utilizando exactamente la API nativa.
+    if (/iPhone|iPod/i.test(navigator.userAgent)) {
+      const next = !iosFullscreen;
+      setIosFullscreen(next);
+      setFullscreen(next);
+      return;
+    }
 
-    else await wrapper.current.requestFullscreen();
-
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await wrapper.current.requestFullscreen();
+      }
+    } catch (error) {
+      console.error("No se pudo cambiar la pantalla completa:", error);
+    }
   };
 
 
@@ -584,7 +616,7 @@ export default function MapaReclamosClient({ area }: { area: string }) {
 
 
 
-  return <div ref={wrapper} className={`mapa-root ${fullscreen ? "mapa-fullscreen" : "mapa-standard"}`}>
+  return <div ref={wrapper} className={`mapa-root ${fullscreen ? "mapa-fullscreen" : "mapa-standard"} ${iosFullscreen ? "mapa-ios-fullscreen" : ""}`}>
 
     {!fullscreen && <>
 

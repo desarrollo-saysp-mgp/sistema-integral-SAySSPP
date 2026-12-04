@@ -36,7 +36,31 @@ const originalDate = (v: string) =>
   `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)}`;
 
 function fail(target: string, message: string): never {
-  redirect(`${target}?error=${encodeURIComponent(message)}`);
+  const separator = target.includes("?") ? "&" : "?";
+  redirect(`${target}${separator}error=${encodeURIComponent(message)}`);
+}
+
+// Valida la URL de retorno para permitir únicamente el listado local
+// de solicitudes de intervención y evitar redirecciones externas.
+function safeReturnTo(value: unknown): string {
+  const candidate = String(value ?? "");
+
+  if (!candidate) return INTERVENTIONS_BASE;
+
+  try {
+    const url = new URL(candidate, "http://localhost");
+
+    if (
+      url.origin !== "http://localhost" ||
+      url.pathname !== INTERVENTIONS_BASE
+    ) {
+      return INTERVENTIONS_BASE;
+    }
+
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return INTERVENTIONS_BASE;
+  }
 }
 
 // =====================================================
@@ -312,8 +336,11 @@ export async function editarSolicitud(
     redirect(INTERVENTIONS_BASE);
   }
 
+  // Recuperamos la página, los filtros y el orden desde donde se inició la edición.
+  const returnTo = safeReturnTo(formData.get("returnTo"));
+
   const target =
-    `${INTERVENTIONS_BASE}/${id}/editar`;
+    `${INTERVENTIONS_BASE}/${id}/editar?returnTo=${encodeURIComponent(returnTo)}`;
 
   const data = parse(formData, target, false);
 
@@ -415,8 +442,10 @@ export async function editarSolicitud(
   revalidatePath(target);
   revalidatePath(`${INTERVENTIONS_BASE}/mapa`);
 
+  const separator = returnTo.includes("?") ? "&" : "?";
+
   redirect(
-    `${INTERVENTIONS_BASE}?guardado=editado`,
+    `${returnTo}${separator}guardado=editado`,
   );
 }
 
