@@ -118,6 +118,28 @@ const normalizeServiceText = (value: unknown) =>
 
 
 
+// Devuelve la fecha actual según la zona horaria de Argentina.
+// Se usa al pasar un reclamo a "Resuelto" cuando no se envía una fecha explícita.
+const getArgentinaCurrentDate = (): string => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  if (!year || !month || !day) {
+    throw new Error("No se pudo obtener la fecha actual de Argentina");
+  }
+
+  return `${year}-${month}-${day}`;
+};
+
+
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
   "waldaquin84@gmail.com",
@@ -441,7 +463,7 @@ export async function PATCH(
 
       .from("users")
 
-      .select("role, email")
+      .select("role, email, is_readonly")
 
       .eq("id", authUser.id)
 
@@ -459,6 +481,15 @@ export async function PATCH(
 
       );
 
+    }
+
+    // Bloqueo individual: las cuentas marcadas como solo lectura
+    // pueden consultar, pero no modificar ni eliminar reclamos.
+    if (currentUser.is_readonly === true) {
+      return NextResponse.json(
+        { error: "Tu cuenta tiene permisos de solo lectura" },
+        { status: 403 },
+      );
     }
 
 
@@ -720,16 +751,38 @@ export async function PATCH(
 
 
     const hasResolutionDate =
-
       hasOwn(body, "resolution_date") || hasOwn(body, "resolutionDate");
 
-
-
     const rawResolutionDate = hasOwn(body, "resolution_date")
-
       ? body.resolution_date
-
       : body.resolutionDate;
+
+    // La fecha se registra automáticamente al pasar a Resuelto.
+    // Si se reabre el reclamo, se limpia la fecha vigente.
+    // Las fechas explícitas enviadas por los formularios se respetan.
+    let resolutionDateToSave: string | null | undefined;
+
+    const isChangingToResolved =
+      body.status === "Resuelto" && currentComplaint.status !== "Resuelto";
+
+    const isLeavingResolved =
+      body.status !== undefined &&
+      body.status !== "Resuelto" &&
+      currentComplaint.status === "Resuelto";
+
+    if (isChangingToResolved) {
+      resolutionDateToSave =
+        rawResolutionDate && String(rawResolutionDate).trim()
+          ? String(rawResolutionDate).trim()
+          : getArgentinaCurrentDate();
+    } else if (isLeavingResolved) {
+      resolutionDateToSave = null;
+    } else if (hasResolutionDate) {
+      resolutionDateToSave =
+        rawResolutionDate && String(rawResolutionDate).trim()
+          ? String(rawResolutionDate).trim()
+          : null;
+    }
 
 
 
@@ -879,16 +932,8 @@ export async function PATCH(
 
 
 
-    if (hasResolutionDate) {
-
-      updateData.resolution_date =
-
-        rawResolutionDate && String(rawResolutionDate).trim()
-
-          ? String(rawResolutionDate).trim()
-
-          : null;
-
+    if (resolutionDateToSave !== undefined) {
+      updateData.resolution_date = resolutionDateToSave;
     }
 
 
@@ -1163,16 +1208,8 @@ export async function PATCH(
 
 
 
-      if (hasResolutionDate) {
-
-        nextExtraData.resolution_date =
-
-          rawResolutionDate && String(rawResolutionDate).trim()
-
-            ? String(rawResolutionDate).trim()
-
-            : null;
-
+      if (resolutionDateToSave !== undefined) {
+        nextExtraData.resolution_date = resolutionDateToSave;
       }
 
 
@@ -1287,7 +1324,11 @@ export async function PATCH(
 
 
 
-    if (hasSPTrackingFields || (isServiciosPublicosUser && hasResolutionDate)) {
+    if (
+      hasSPTrackingFields ||
+      (isServiciosPublicosUser &&
+        (hasResolutionDate || resolutionDateToSave !== undefined))
+    ) {
 
       const currentExtraData =
 
@@ -1343,16 +1384,11 @@ export async function PATCH(
 
           : null;
 
-      } else if (isServiciosPublicosUser && hasResolutionDate) {
-
-        nextExtraData.sp_resolution_date =
-
-          rawResolutionDate && String(rawResolutionDate).trim()
-
-            ? String(rawResolutionDate).trim()
-
-            : null;
-
+      } else if (
+        isServiciosPublicosUser &&
+        resolutionDateToSave !== undefined
+      ) {
+        nextExtraData.sp_resolution_date = resolutionDateToSave;
       }
 
 
@@ -1685,7 +1721,7 @@ export async function DELETE(
 
       .from("users")
 
-      .select("role, email")
+      .select("role, email, is_readonly")
 
       .eq("id", authUser.id)
 
@@ -1703,6 +1739,15 @@ export async function DELETE(
 
       );
 
+    }
+
+    // Bloqueo individual: las cuentas marcadas como solo lectura
+    // pueden consultar, pero no modificar ni eliminar reclamos.
+    if (currentUser.is_readonly === true) {
+      return NextResponse.json(
+        { error: "Tu cuenta tiene permisos de solo lectura" },
+        { status: 403 },
+      );
     }
 
 

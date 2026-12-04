@@ -33,6 +33,25 @@ type StatItem = {
   count: number;
 };
 
+type ResolutionTimeStat = {
+  name: string;
+  averageDays: number;
+  count: number;
+};
+
+type ResolutionTimes = {
+  overallAverageDays: number | null;
+  medianDays?: number | null;
+  resolvedWithValidDates: number;
+  totalComplaints?: number;
+  resolvedCount?: number;
+  resolvedWithoutValidDates?: number;
+  notResolvedCount?: number;
+  byStreet: ResolutionTimeStat[];
+  byDirection: ResolutionTimeStat[];
+  byService: ResolutionTimeStat[];
+};
+
 type DetailComplaintItem = {
   id: number;
   complaint_number: number | string | null;
@@ -61,6 +80,7 @@ type StatsData = {
   openCount: number;
   resolvedPercentage: number;
   oldestInProgress: DetailComplaintItem[];
+  resolutionTimes?: ResolutionTimes;
   detail?: {
     group: string | null;
     value: string | null;
@@ -308,6 +328,7 @@ const getFilterLabel = ({
   serviceName,
   zone,
   direction,
+  isArbolado = false,
 }: {
   dateFrom: string;
   dateTo: string;
@@ -315,6 +336,7 @@ const getFilterLabel = ({
   serviceName: string;
   zone: string;
   direction: string;
+  isArbolado?: boolean;
 }) => {
   const filters: string[] = [];
 
@@ -323,15 +345,18 @@ const getFilterLabel = ({
   if (status !== "all") filters.push(`Estado: ${status}`);
   if (direction !== "all") filters.push(`Dirección: ${direction}`);
   if (serviceName !== "Todos") filters.push(`Servicio: ${serviceName}`);
-  if (zone !== "all") filters.push(`Zona: ${zone}`);
+  if (!isArbolado && zone !== "all") filters.push(`Zona: ${zone}`);
 
   return filters.length > 0 ? filters.join(" · ") : "Sin filtros aplicados";
 };
 
-const getDetailGroupLabel = (group: DetailGroup) => {
+const getDetailGroupLabel = (
+  group: DetailGroup,
+  isArbolado = false,
+) => {
   if (group === "street") return "calle";
   if (group === "service") return "servicio";
-  if (group === "cause") return "causa";
+  if (group === "cause") return isArbolado ? "descripción" : "causa";
   if (group === "zone") return "zona";
   if (group === "contact_method") return "medio de contacto";
   if (group === "direction") return "dirección";
@@ -412,6 +437,83 @@ function StatBars({
                 </button>
               );
             })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ResolutionTimeBars({
+  title,
+  data,
+  wide = false,
+  description = "Promedio de días desde el alta hasta la resolución",
+}: {
+  title: string;
+  data: ResolutionTimeStat[];
+  wide?: boolean;
+  description?: string;
+}) {
+  const max = Math.max(...data.map((item) => item.averageDays), 1);
+
+  return (
+    <Card className="min-w-0 overflow-hidden rounded-2xl border-border bg-card text-card-foreground shadow-sm">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base font-bold text-foreground">
+          {title}
+        </CardTitle>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </CardHeader>
+
+      <CardContent>
+        {data.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            No hay suficientes reclamos resueltos con fechas válidas para mostrar esta comparación.
+          </p>
+        ) : (
+          <div className={wide ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "space-y-3"}>
+            {data.map((item) => (
+              <div
+                key={item.name}
+                className="min-w-0 rounded-xl border border-border bg-muted/20 p-3"
+              >
+                <div className="mb-2 flex min-w-0 items-start justify-between gap-3">
+                  <span className="min-w-0 break-words text-sm font-semibold text-foreground">
+                    {item.name}
+                  </span>
+                  <span className="shrink-0 text-sm font-bold tabular-nums text-[#008F70] dark:text-emerald-400">
+                    {item.averageDays.toLocaleString("es-AR", {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}{" "}
+                    días
+                  </span>
+                </div>
+
+                <div
+                  className="h-2.5 overflow-hidden rounded-full bg-muted"
+                  role="img"
+                  aria-label={`${item.averageDays} días promedio`}
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                    style={{
+                      width: `${Math.max((item.averageDays / max) * 100, 2)}%`,
+                    }}
+                  />
+                </div>
+
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Calculado sobre{" "}
+                  <span className="font-semibold text-foreground">
+                    {item.count}
+                  </span>{" "}
+                  reclamo{item.count === 1 ? "" : "s"} resuelto
+                  {item.count === 1 ? "" : "s"} con fechas válidas
+                </p>
+              </div>
+            ))}
           </div>
         )}
       </CardContent>
@@ -638,6 +740,7 @@ export default function StatsPage() {
     serviceName: selectedServiceName,
     zone,
     direction: effectiveDirection,
+    isArbolado: isArboladoAccount,
   });
 
   const mainStat = stats?.byStreet?.[0];
@@ -750,7 +853,7 @@ export default function StatsPage() {
       params.append("service_id", effectiveServiceId);
     }
 
-    if (zone !== "all") params.append("zone", zone);
+    if (!isArboladoAccount && zone !== "all") params.append("zone", zone);
     if (effectiveDirection !== "all") params.append("direction", effectiveDirection);
 
     if (
@@ -969,7 +1072,7 @@ export default function StatsPage() {
       });
 
       const totalText = `${detailTotal || detailItems.length} reclamos`;
-      const title = `Detalle por ${getDetailGroupLabel(detailGroup)}: ${detailValue}`;
+      const title = `Detalle por ${getDetailGroupLabel(detailGroup, isArboladoAccount)}: ${detailValue}`;
 
       const getStatusPdfColors = (itemStatus: string) => {
         if (itemStatus === "Resuelto") {
@@ -1043,7 +1146,7 @@ export default function StatsPage() {
           { label: "Total", value: totalText },
           {
             label: "Tipo de detalle",
-            value: getDetailGroupLabel(detailGroup).toUpperCase(),
+            value: getDetailGroupLabel(detailGroup, isArboladoAccount).toUpperCase(),
           },
           { label: "Elemento seleccionado", value: detailValue },
         ];
@@ -1069,15 +1172,24 @@ export default function StatsPage() {
         });
       };
 
-      const columns = [
-        { title: "N°", x: marginX + 2, width: 16 },
-        { title: "Fecha", x: marginX + 22, width: 24 },
-        { title: "Dirección", x: marginX + 50, width: 54 },
-        { title: "Servicio", x: marginX + 108, width: 38 },
-        { title: "Causa", x: marginX + 150, width: 58 },
-        { title: "Zona", x: marginX + 212, width: 30 },
-        { title: "Estado", x: marginX + 246, width: 30 },
-      ];
+      const columns = isArboladoAccount
+        ? [
+            { title: "N°", x: marginX + 2, width: 16 },
+            { title: "Fecha", x: marginX + 22, width: 24 },
+            { title: "Dirección", x: marginX + 50, width: 65 },
+            { title: "Servicio", x: marginX + 119, width: 43 },
+            { title: "Descripción", x: marginX + 166, width: 72 },
+            { title: "Estado", x: marginX + 244, width: 30 },
+          ]
+        : [
+            { title: "N°", x: marginX + 2, width: 16 },
+            { title: "Fecha", x: marginX + 22, width: 24 },
+            { title: "Dirección", x: marginX + 50, width: 54 },
+            { title: "Servicio", x: marginX + 108, width: 38 },
+            { title: "Causa", x: marginX + 150, width: 58 },
+            { title: "Zona", x: marginX + 212, width: 30 },
+            { title: "Estado", x: marginX + 246, width: 30 },
+          ];
 
       const drawTableHeader = (y: number) => {
         doc.setFillColor(236, 253, 245);
@@ -1143,14 +1255,22 @@ export default function StatsPage() {
         doc.setFontSize(7.5);
         doc.setTextColor(30, 41, 59);
 
-        const rowValues = [
-          String(item.complaint_number ?? item.id),
-          formatDate(item.complaint_date),
-          formatComplaintAddress(item),
-          item.service || "-",
-          item.cause || "-",
-          item.zone || "-",
-        ];
+        const rowValues = isArboladoAccount
+          ? [
+              String(item.complaint_number ?? item.id),
+              formatDate(item.complaint_date),
+              formatComplaintAddress(item),
+              item.service || "-",
+              item.cause || "-",
+            ]
+          : [
+              String(item.complaint_number ?? item.id),
+              formatDate(item.complaint_date),
+              formatComplaintAddress(item),
+              item.service || "-",
+              item.cause || "-",
+              item.zone || "-",
+            ];
 
         rowValues.forEach((value, columnIndex) => {
           const column = columns[columnIndex];
@@ -1162,7 +1282,7 @@ export default function StatsPage() {
         });
 
         const statusColors = getStatusPdfColors(item.status);
-        const statusColumn = columns[6];
+        const statusColumn = columns[columns.length - 1];
 
         doc.setFillColor(...statusColors.bg);
         doc.setDrawColor(...statusColors.border);
@@ -1469,6 +1589,43 @@ export default function StatsPage() {
 
       let currentY = 54 + splitFilters.length * 4;
 
+      const resolutionTimes = stats.resolutionTimes;
+      if (resolutionTimes) {
+        doc.setFontSize(9);
+        doc.setTextColor(71, 85, 105);
+        doc.text(
+          `Tiempo promedio desde el alta hasta la resolución: ${
+            resolutionTimes.overallAverageDays === null
+              ? "Sin datos"
+              : `${resolutionTimes.overallAverageDays.toLocaleString("es-AR")} días`
+          } (${resolutionTimes.resolvedWithValidDates} reclamos con fechas válidas)`,
+          14,
+          currentY,
+        );
+        currentY += 8;
+
+        
+        currentY = addChartToPdf({
+          doc,
+          title: "Tiempo promedio de resolución por dirección (días)",
+          data: resolutionTimes.byDirection.map((item) => ({
+            name: `${item.name} (${item.count} reclamos)`,
+            count: item.averageDays,
+          })),
+          startY: currentY,
+        });
+
+        currentY = addChartToPdf({
+          doc,
+          title: "Mayor tiempo promedio de resolución por servicio (días)",
+          data: resolutionTimes.byService.map((item) => ({
+            name: `${item.name} (${item.count} reclamos)`,
+            count: item.averageDays,
+          })),
+          startY: currentY,
+        });
+      }
+
       currentY = addChartToPdf({
         doc,
         title: "Reclamos por dirección",
@@ -1492,17 +1649,21 @@ export default function StatsPage() {
 
       currentY = addChartToPdf({
         doc,
-        title: "Causas más frecuentes",
+        title: isArboladoAccount
+          ? "Descripciones más frecuentes"
+          : "Causas más frecuentes",
         data: stats.byCause,
         startY: currentY,
       });
 
-      currentY = addChartToPdf({
-        doc,
-        title: "Reclamos por zona",
-        data: stats.byZone,
-        startY: currentY,
-      });
+      if (!isArboladoAccount) {
+        currentY = addChartToPdf({
+          doc,
+          title: "Reclamos por zona",
+          data: stats.byZone,
+          startY: currentY,
+        });
+      }
 
       currentY = addChartToPdf({
         doc,
@@ -1607,7 +1768,11 @@ export default function StatsPage() {
 
         <Card className="rounded-2xl border-border bg-card text-card-foreground shadow-sm">
           <CardContent className="p-5">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div
+              className={`grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 ${
+                isArboladoAccount ? "xl:grid-cols-5" : "xl:grid-cols-6"
+              }`}
+            >
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-foreground">
                   Desde
@@ -1724,26 +1889,28 @@ export default function StatsPage() {
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">
-                  Zona
-                </label>
-                <Select value={zone} onValueChange={setZone}>
-                  <SelectTrigger className="h-12 w-full rounded-xl text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todas</SelectItem>
-                    {Array.from({ length: 16 }, (_, i) => String(i + 1)).map(
-                      (z) => (
-                        <SelectItem key={z} value={z}>
-                          Zona {z}
-                        </SelectItem>
-                      ),
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
+              {!isArboladoAccount && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-foreground">
+                    Zona
+                  </label>
+                  <Select value={zone} onValueChange={setZone}>
+                    <SelectTrigger className="h-12 w-full rounded-xl text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">Todas</SelectItem>
+                      {Array.from({ length: 16 }, (_, i) => String(i + 1)).map(
+                        (z) => (
+                          <SelectItem key={z} value={z}>
+                            Zona {z}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
 
             <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -1938,116 +2105,269 @@ export default function StatsPage() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <StatBars
-              title="Reclamos por dirección"
-              data={stats?.byDirection ?? []}
-              group="direction"
-              onItemClick={openDetailModal}
-            />
+          <div className="space-y-4">
+            {/* Indicadores prioritarios: calles y reclamos demorados */}
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+              <StatBars
+                title="Calles con más reclamos"
+                data={stats?.byStreet ?? []}
+                group="street"
+                onItemClick={openDetailModal}
+              />
 
-            <StatBars
-              title="Calles con más reclamos"
-              data={stats?.byStreet ?? []}
-              group="street"
-              onItemClick={openDetailModal}
-            />
+              <Card className="self-start rounded-2xl border-border bg-card text-card-foreground shadow-sm">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <CardTitle className="text-base font-bold text-foreground">
+                      Reclamos con mayor demora
+                    </CardTitle>
 
-            <StatBars
-              title="Reclamos por servicio"
-              data={stats?.byService ?? []}
-              group="service"
-              onItemClick={openDetailModal}
-            />
-
-            <StatBars
-              title="Causas más frecuentes"
-              data={stats?.byCause ?? []}
-              group="cause"
-              onItemClick={openDetailModal}
-            />
-
-            <StatBars
-              title="Reclamos por zona"
-              data={stats?.byZone ?? []}
-              group="zone"
-              onItemClick={openDetailModal}
-            />
-
-            <Card className="rounded-2xl border-border bg-card text-card-foreground shadow-sm">
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between gap-3">
-                  <CardTitle className="text-base font-bold text-foreground">
-                    Reclamos con mayor demora
-                  </CardTitle>
-
-                  {(stats?.oldestInProgress?.length ?? 0) > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => openDelayDetailModal()}
-                      className="hidden items-center gap-1 rounded-full bg-[#00A27F]/10 px-2.5 py-1 text-xs font-medium text-[#00A27F] sm:flex"
-                    >
-                      <MousePointerClick className="h-3.5 w-3.5" />
-                      Click para ver
-                    </button>
-                  )}
-                </div>
-              </CardHeader>
-
-              <CardContent>
-                {(stats?.oldestInProgress?.length ?? 0) === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    No hay reclamos en proceso
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {stats?.oldestInProgress.slice(0, 10).map((item) => (
+                    {(stats?.oldestInProgress?.length ?? 0) > 0 && (
                       <button
-                        key={item.id}
                         type="button"
-                        onClick={() => saveReturnStateAndOpenComplaint(item.id)}
-                        className="flex w-full items-center justify-between gap-4 rounded-xl border border-border p-3 text-left transition hover:border-[#00A27F] hover:bg-muted/60"
+                        onClick={() => openDelayDetailModal()}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#00A27F]/10 px-2.5 py-1 text-xs font-medium text-[#00A27F]"
                       >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-foreground">
-                            Reclamo {item.complaint_number ?? item.id}
-                          </p>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {formatDate(item.complaint_date)} · {formatComplaintAddress(item)} · {item.service}
-                          </p>
-                        </div>
-
-                        <div className="shrink-0 text-right">
-                          <p className="text-sm font-bold text-[#00A27F]">
-                            {item.delay_days ?? 0} días
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            En proceso
-                          </p>
-                        </div>
+                        <MousePointerClick className="h-3.5 w-3.5" />
+                        Click para ver
                       </button>
-                    ))}
+                    )}
                   </div>
-                )}
-              </CardContent>
-            </Card>
+                </CardHeader>
 
-            <StatBars
-              title="Reclamos por estado"
-              data={stats?.byStatus ?? []}
-              group="status"
-              onItemClick={openDetailModal}
-            />
+                <CardContent>
+                  {(stats?.oldestInProgress?.length ?? 0) === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">
+                      No hay reclamos en proceso
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {stats?.oldestInProgress.slice(0, 10).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => saveReturnStateAndOpenComplaint(item.id)}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-border px-3 py-2.5 text-left transition hover:border-[#00A27F] hover:bg-muted/60"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              Reclamo {item.complaint_number ?? item.id}
+                            </p>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {formatDate(item.complaint_date)} · {formatComplaintAddress(item)} · {item.service}
+                            </p>
+                          </div>
 
-            <StatBars
-              title="Reclamos por medio de contacto"
-              data={stats?.byContactMethod ?? []}
-              group="contact_method"
-              onItemClick={openDetailModal}
-            />
+                          <div className="shrink-0 text-right">
+                            <p className="text-sm font-bold text-[#00A27F]">
+                              {item.delay_days ?? 0} días
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              En proceso
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Estadísticas complementarias: cada tarjeta conserva su altura natural */}
+            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+              <StatBars
+                title="Reclamos por dirección"
+                data={stats?.byDirection ?? []}
+                group="direction"
+                onItemClick={openDetailModal}
+              />
+
+              <StatBars
+                title="Reclamos por servicio"
+                data={stats?.byService ?? []}
+                group="service"
+                onItemClick={openDetailModal}
+              />
+
+              <StatBars
+                title={isArboladoAccount
+                  ? "Descripciones más frecuentes"
+                  : "Causas más frecuentes"}
+                data={stats?.byCause ?? []}
+                group="cause"
+                onItemClick={openDetailModal}
+              />
+
+              {!isArboladoAccount && (
+                <StatBars
+                  title="Reclamos por zona"
+                  data={stats?.byZone ?? []}
+                  group="zone"
+                  onItemClick={openDetailModal}
+                />
+              )}
+
+              <StatBars
+                title="Reclamos por estado"
+                data={stats?.byStatus ?? []}
+                group="status"
+                onItemClick={openDetailModal}
+              />
+
+              <StatBars
+                title="Reclamos por medio de contacto"
+                data={stats?.byContactMethod ?? []}
+                group="contact_method"
+                onItemClick={openDetailModal}
+              />
+            </div>
           </div>
         )}
       </div>
+
+      {!loading && stats?.resolutionTimes && (
+        <section className="min-w-0 space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-foreground">
+                Tiempos de resolución
+              </h2>
+              <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+                Mide cuántos días calendario pasan entre la fecha de ingreso y
+                la fecha en que el reclamo queda resuelto. Se respetan los
+                filtros seleccionados.
+              </p>
+            </div>
+            <span className="inline-flex w-fit items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+              Solo reclamos resueltos con fechas válidas
+            </span>
+          </div>
+
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Card className="min-w-0 rounded-2xl border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-teal-50 text-card-foreground shadow-sm dark:border-emerald-900/50 dark:from-emerald-950/40 dark:via-card dark:to-teal-950/30">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                  Tiempo promedio
+                </CardTitle>
+                <Clock3 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-black tabular-nums text-foreground sm:text-4xl">
+                  {stats.resolutionTimes.overallAverageDays === null
+                    ? "—"
+                    : stats.resolutionTimes.overallAverageDays.toLocaleString(
+                        "es-AR",
+                        { minimumFractionDigits: 1, maximumFractionDigits: 1 },
+                      )}
+                  {stats.resolutionTimes.overallAverageDays !== null && (
+                    <span className="ml-1 text-base font-semibold text-muted-foreground">
+                      días
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Promedio de todos los tiempos válidos
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0 rounded-2xl border-sky-200 bg-gradient-to-br from-sky-50 via-white to-cyan-50 text-card-foreground shadow-sm dark:border-sky-900/50 dark:from-sky-950/40 dark:via-card dark:to-cyan-950/30">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-bold text-sky-900 dark:text-sky-200">
+                  Tiempo habitual (mediana)
+                </CardTitle>
+                <BarChart3 className="h-5 w-5 text-sky-600 dark:text-sky-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-black tabular-nums text-foreground sm:text-4xl">
+                  {stats.resolutionTimes.medianDays == null
+                    ? "—"
+                    : stats.resolutionTimes.medianDays.toLocaleString("es-AR", {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}
+                  {stats.resolutionTimes.medianDays != null && (
+                    <span className="ml-1 text-base font-semibold text-muted-foreground">
+                      días
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  La mitad se resolvió en este tiempo o menos
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0 rounded-2xl border-teal-200 bg-gradient-to-br from-teal-50 via-white to-emerald-50 text-card-foreground shadow-sm dark:border-teal-900/50 dark:from-teal-950/40 dark:via-card dark:to-emerald-950/30">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-bold text-teal-900 dark:text-teal-200">
+                  Reclamos incluidos
+                </CardTitle>
+                <TrendingUp className="h-5 w-5 text-teal-600 dark:text-teal-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-black tabular-nums text-foreground sm:text-4xl">
+                  {stats.resolutionTimes.resolvedWithValidDates.toLocaleString("es-AR")}
+                  <span className="ml-1 text-base font-semibold text-muted-foreground">
+                    / {(stats.resolutionTimes.resolvedCount ?? stats.resolvedCount).toLocaleString("es-AR")}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Con fechas válidas / total de resueltos
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0 rounded-2xl border-amber-200 bg-gradient-to-br from-amber-50 via-white to-yellow-50 text-card-foreground shadow-sm dark:border-amber-900/50 dark:from-amber-950/40 dark:via-card dark:to-yellow-950/30">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                  Fuera del cálculo
+                </CardTitle>
+                <Clock3 className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-black tabular-nums text-foreground sm:text-4xl">
+                  {(
+                    (stats.resolutionTimes.resolvedWithoutValidDates ?? 0) +
+                    (stats.resolutionTimes.notResolvedCount ?? 0)
+                  ).toLocaleString("es-AR")}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {(stats.resolutionTimes.notResolvedCount ?? 0).toLocaleString("es-AR")}{" "}
+                  pendientes/no resueltos ·{" "}
+                  {(stats.resolutionTimes.resolvedWithoutValidDates ?? 0).toLocaleString("es-AR")}{" "}
+                  resueltos sin fechas válidas
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-4 py-3 text-sm text-sky-950 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-100">
+            <p className="font-semibold">¿Cómo se interpreta esta estadística?</p>
+            <p className="mt-1 leading-relaxed">
+              El cálculo no incluye todos los reclamos registrados: utiliza
+              únicamente los que están en estado <strong>Resuelto</strong> y
+              tienen fecha de ingreso y fecha de resolución válidas. Los que
+              siguen pendientes todavía no tienen un tiempo final; los resueltos
+              sin alguna de esas fechas tampoco se pueden medir.
+            </p>
+          </div>
+
+          <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+            <ResolutionTimeBars
+              title="Tiempo promedio por dirección"
+              data={stats.resolutionTimes.byDirection}
+            />
+
+            <ResolutionTimeBars
+              title="Tiempo promedio por servicio"
+              data={stats.resolutionTimes.byService}
+            />
+
+          </div>
+        </section>
+      )}
 
       {detailOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 py-6">
@@ -2056,7 +2376,9 @@ export default function StatsPage() {
               <div>
                 <h2 className="text-xl font-bold text-foreground">
                   Detalle por{" "}
-                  {detailGroup ? getDetailGroupLabel(detailGroup) : "estadística"}
+                  {detailGroup
+                    ? getDetailGroupLabel(detailGroup, isArboladoAccount)
+                    : "estadística"}
                 </h2>
 
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -2107,15 +2429,23 @@ export default function StatsPage() {
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-border bg-card">
-                  <table className="w-full min-w-[900px] text-sm">
+                  <table
+                    className={`w-full text-sm ${
+                      isArboladoAccount ? "min-w-[760px]" : "min-w-[900px]"
+                    }`}
+                  >
                     <thead className="bg-muted/60 text-left">
                       <tr>
                         <th className="px-4 py-3 font-semibold">N°</th>
                         <th className="px-4 py-3 font-semibold">Fecha</th>
                         <th className="px-4 py-3 font-semibold">Dirección</th>
                         <th className="px-4 py-3 font-semibold">Servicio</th>
-                        <th className="px-4 py-3 font-semibold">Causa</th>
-                        <th className="px-4 py-3 font-semibold">Zona</th>
+                        <th className="px-4 py-3 font-semibold">
+                          {isArboladoAccount ? "Descripción" : "Causa"}
+                        </th>
+                        {!isArboladoAccount && (
+                          <th className="px-4 py-3 font-semibold">Zona</th>
+                        )}
                         <th className="px-4 py-3 font-semibold">Estado</th>
                         {detailGroup === "delay" && (
                           <th className="px-4 py-3 font-semibold">
@@ -2140,7 +2470,9 @@ export default function StatsPage() {
                           <td className="px-4 py-3">{formatComplaintAddress(item)}</td>
                           <td className="px-4 py-3">{item.service}</td>
                           <td className="px-4 py-3">{item.cause}</td>
-                          <td className="px-4 py-3">{item.zone}</td>
+                          {!isArboladoAccount && (
+                            <td className="px-4 py-3">{item.zone}</td>
+                          )}
                           <td className="px-4 py-3">
                             <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold">
                               {item.status}

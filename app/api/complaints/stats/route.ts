@@ -20,6 +20,8 @@ type ComplaintRow = {
 
   complaint_number: number | null;
 
+  arbolado_number: number | null;
+
   address: string | null;
 
   street_number: string | number | null;
@@ -30,6 +32,8 @@ type ComplaintRow = {
 
   complaint_date: string;
 
+  resolution_date?: string | null;
+
   contact_method: string | null;
 
   form_variant: string | null;
@@ -39,6 +43,8 @@ type ComplaintRow = {
   service: RelatedItem | RelatedItem[] | null;
 
   cause: RelatedItem | RelatedItem[] | null;
+
+  extra_data?: Record<string, unknown> | null;
 
 };
 
@@ -120,6 +126,186 @@ const getRelatedName = (
   if (Array.isArray(value)) return value[0]?.name ?? null;
 
   return value?.name ?? null;
+
+};
+
+
+
+
+
+// Devuelve la fecha de resolución según el formulario.
+// Arbolado también guarda esta fecha dentro de extra_data.
+const getComplaintResolutionDate = (complaint: ComplaintRow): string | null => {
+  const extra = complaint.extra_data;
+
+  if (extra && typeof extra === "object" && !Array.isArray(extra)) {
+    const extraResolutionDate = extra.resolution_date;
+
+    if (
+      typeof extraResolutionDate === "string" &&
+      extraResolutionDate.trim()
+    ) {
+      return extraResolutionDate.trim();
+    }
+  }
+
+  return complaint.resolution_date ?? null;
+};
+
+// Calcula días calendario entre el alta y la resolución.
+// Se excluyen fechas inválidas, futuras o anteriores al alta.
+const getResolutionDays = (complaint: ComplaintRow): number | null => {
+  if (normalizeText(complaint.status) !== "resuelto") return null;
+
+  const resolutionDate = getComplaintResolutionDate(complaint);
+  if (!complaint.complaint_date || !resolutionDate) return null;
+
+  const start = new Date(`${complaint.complaint_date.slice(0, 10)}T00:00:00`);
+  const end = new Date(`${resolutionDate.slice(0, 10)}T00:00:00`);
+
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    end.getTime() < start.getTime()
+  ) {
+    return null;
+  }
+
+  return Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+};
+
+type ResolutionTimeStat = {
+  name: string;
+  averageDays: number;
+  count: number;
+};
+
+const getResolutionTimeStats = (
+  complaints: ComplaintRow[],
+  getKey: (complaint: ComplaintRow) => string,
+  limit?: number,
+  minimumCount = 1,
+): ResolutionTimeStat[] => {
+  const groups = new Map<string, { totalDays: number; count: number }>();
+
+  complaints.forEach((complaint) => {
+    const days = getResolutionDays(complaint);
+    if (days === null) return;
+
+    const name = getKey(complaint);
+    if (!name || name === "Sin dato") return;
+
+    const current = groups.get(name) ?? { totalDays: 0, count: 0 };
+    current.totalDays += days;
+    current.count += 1;
+    groups.set(name, current);
+  });
+
+  const result = Array.from(groups.entries())
+    .filter(([, values]) => values.count >= minimumCount)
+    .map(([name, values]) => ({
+      name,
+      averageDays: Number((values.totalDays / values.count).toFixed(1)),
+      count: values.count,
+    }))
+    .sort((a, b) => b.averageDays - a.averageDays);
+
+  return typeof limit === "number" ? result.slice(0, limit) : result;
+};
+
+// Mediana: valor central de los tiempos ordenados.
+// Es menos sensible que el promedio a reclamos excepcionalmente demorados.
+const getMedian = (values: number[]): number | null => {
+  if (values.length === 0) return null;
+
+  const ordered = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(ordered.length / 2);
+  const median =
+    ordered.length % 2 === 0
+      ? (ordered[middle - 1] + ordered[middle]) / 2
+      : ordered[middle];
+
+  return Number(median.toFixed(1));
+};
+
+// Mantiene el mismo criterio del listado de Reclamos:
+// Arbolado se identifica por form_variant o por el nombre del servicio.
+const isArboladoComplaint = (complaint: ComplaintRow) =>
+
+  normalizeText(complaint.form_variant) === "arbolado" ||
+
+  isArboladoService(getRelatedName(complaint.service));
+
+
+
+type ComplaintExtraData = {
+  description_type?: unknown;
+  descripcion?: unknown;
+};
+
+const getArboladoDescription = (complaint: ComplaintRow): string | null => {
+  const extra = complaint.extra_data;
+
+  if (!extra || typeof extra !== "object" || Array.isArray(extra)) {
+    return null;
+  }
+
+  const data = extra as ComplaintExtraData;
+
+  if (typeof data.description_type === "string" && data.description_type.trim()) {
+    return data.description_type.trim();
+  }
+
+  if (typeof data.descripcion === "string" && data.descripcion.trim()) {
+    return data.descripcion.trim();
+  }
+
+  return null;
+};
+
+const getComplaintCauseOrDescription = (complaint: ComplaintRow) => {
+  if (isArboladoComplaint(complaint)) {
+    return getArboladoDescription(complaint) ?? "Sin dato";
+  }
+
+  return normalizeValue(getRelatedName(complaint.cause));
+};
+
+
+
+const getComplaintDisplayNumber = (complaint: ComplaintRow) => {
+
+  if (isArboladoComplaint(complaint) && complaint.arbolado_number != null) {
+
+    return complaint.arbolado_number;
+
+  }
+
+
+
+  return complaint.complaint_number;
+
+};
+
+
+
+const getComplaintServiceName = (complaint: ComplaintRow) => {
+
+  const serviceName = getRelatedName(complaint.service);
+
+
+
+  // Los formularios de Arbolado pueden guardarse legítimamente sin service_id.
+
+  if (isArboladoComplaint(complaint) && !serviceName) {
+
+    return "Arbolado";
+
+  }
+
+
+
+  return serviceName;
 
 };
 
@@ -257,7 +443,7 @@ const getGroupKey = (complaint: ComplaintRow, groupByParam: string) => {
 
     case "service":
 
-      return normalizeValue(getRelatedName(complaint.service));
+      return normalizeValue(getComplaintServiceName(complaint));
 
 
 
@@ -269,7 +455,7 @@ const getGroupKey = (complaint: ComplaintRow, groupByParam: string) => {
 
     case "cause":
 
-      return normalizeValue(getRelatedName(complaint.cause));
+      return getComplaintCauseOrDescription(complaint);
 
 
 
@@ -667,6 +853,8 @@ export async function GET(request: NextRequest) {
 
           complaint_number,
 
+          arbolado_number,
+
           address,
 
           street_number,
@@ -677,6 +865,8 @@ export async function GET(request: NextRequest) {
 
           complaint_date,
 
+          resolution_date,
+
           contact_method,
 
           form_variant,
@@ -685,7 +875,8 @@ export async function GET(request: NextRequest) {
 
           service:services(id, name),
 
-          cause:causes(id, name)
+          cause:causes(id, name),
+          extra_data
 
         `,
 
@@ -818,7 +1009,7 @@ export async function GET(request: NextRequest) {
 
 
 
-      if (zone && zone !== "all") {
+      if (currentUser.role !== "ReclamosArbolado" && zone && zone !== "all") {
 
         query = query.eq("zone", zone);
 
@@ -1009,6 +1200,55 @@ export async function GET(request: NextRequest) {
 
 
 
+    // Solo se consideran reclamos resueltos con ambas fechas válidas.
+    // Los filtros activos y las restricciones de permisos ya están aplicados.
+    const resolvedWithValidDates = filteredComplaints
+      .map((complaint) => getResolutionDays(complaint))
+      .filter((days): days is number => days !== null);
+
+    const resolutionTimes = {
+      // El promedio y la mediana solo consideran reclamos resueltos
+      // con fecha de alta y fecha de resolución válidas.
+      overallAverageDays:
+        resolvedWithValidDates.length > 0
+          ? Number(
+              (
+                resolvedWithValidDates.reduce((total, days) => total + days, 0) /
+                resolvedWithValidDates.length
+              ).toFixed(1),
+            )
+          : null,
+      medianDays: getMedian(resolvedWithValidDates),
+      resolvedWithValidDates: resolvedWithValidDates.length,
+      totalComplaints: filteredComplaints.length,
+      resolvedCount,
+      resolvedWithoutValidDates: Math.max(
+        resolvedCount - resolvedWithValidDates.length,
+        0,
+      ),
+      notResolvedCount: Math.max(
+        filteredComplaints.length - resolvedCount,
+        0,
+      ),
+      // Para evitar promedios engañosos, una calle debe tener
+      // al menos tres reclamos resueltos con fechas válidas.
+      byStreet: getResolutionTimeStats(
+        filteredComplaints,
+        (item) => getGroupKey(item, "street"),
+        10,
+        3,
+      ),
+      byDirection: getResolutionTimeStats(
+        filteredComplaints,
+        (item) => getGroupKey(item, "direction"),
+      ),
+      byService: getResolutionTimeStats(
+        filteredComplaints,
+        (item) => getGroupKey(item, "service"),
+        10,
+      ),
+    };
+
     const oldestInProgress = filteredComplaints
 
       .filter(
@@ -1023,7 +1263,7 @@ export async function GET(request: NextRequest) {
 
         id: complaint.id,
 
-        complaint_number: complaint.complaint_number,
+        complaint_number: getComplaintDisplayNumber(complaint),
 
         complaint_date: complaint.complaint_date,
 
@@ -1037,15 +1277,11 @@ export async function GET(request: NextRequest) {
 
         service: normalizeValue(
 
-          getRelatedName(complaint.service),
+          getComplaintServiceName(complaint),
 
         ),
 
-        cause: normalizeValue(
-
-          getRelatedName(complaint.cause),
-
-        ),
+        cause: getComplaintCauseOrDescription(complaint),
 
         delay_days: getDelayDays(
 
@@ -1151,13 +1387,13 @@ export async function GET(request: NextRequest) {
 
               const numberA =
 
-                a.complaint_number ?? a.id;
+                getComplaintDisplayNumber(a) ?? a.id;
 
 
 
               const numberB =
 
-                b.complaint_number ?? b.id;
+                getComplaintDisplayNumber(b) ?? b.id;
 
 
 
@@ -1177,7 +1413,7 @@ export async function GET(request: NextRequest) {
 
         complaint_number:
 
-          complaint.complaint_number,
+          getComplaintDisplayNumber(complaint),
 
         complaint_date:
 
@@ -1207,15 +1443,11 @@ export async function GET(request: NextRequest) {
 
         service: normalizeValue(
 
-          getRelatedName(complaint.service),
+          getComplaintServiceName(complaint),
 
         ),
 
-        cause: normalizeValue(
-
-          getRelatedName(complaint.cause),
-
-        ),
+        cause: getComplaintCauseOrDescription(complaint),
 
       }),
 
@@ -1254,6 +1486,8 @@ export async function GET(request: NextRequest) {
         byContactMethod,
 
         oldestInProgress,
+
+        resolutionTimes,
 
         detail: {
 

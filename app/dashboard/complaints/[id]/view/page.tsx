@@ -307,6 +307,20 @@ export default function ComplaintViewPage() {
 
   const [historyLoading, setHistoryLoading] = useState(false);
 
+  // Acceso excepcional de lectura al historial: solo cuenta de Arbolado
+  // y únicamente cuando el reclamo realmente pertenece a esa área.
+  const isLucasArbolado =
+    normalizeText(profile?.email || "") === "arqbelliardolucas@gmail.com";
+  const isArboladoComplaint = Boolean(
+    complaint &&
+      (complaint.form_variant === "arbolado" ||
+        (complaint.service?.name || "").toLowerCase().includes("arbol")),
+  );
+  const canViewHistory =
+    profile?.role === "Admin" ||
+    profile?.role === "AdminLectura" ||
+    (isLucasArbolado && isArboladoComplaint);
+
 
 
   useEffect(() => {
@@ -319,13 +333,13 @@ export default function ComplaintViewPage() {
 
   useEffect(() => {
 
-    if (id && (profile?.role === "Admin" || profile?.role === "AdminLectura")) {
+    if (id && canViewHistory) {
 
       fetchHistory();
 
     }
 
-  }, [id, profile?.role]);
+  }, [id, canViewHistory]);
 
 
 
@@ -695,12 +709,92 @@ export default function ComplaintViewPage() {
 
     }
 
-
+    // Solo cambia la presentación de la fecha, no el dato almacenado.
+    if (fieldName === "resolution_date" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return formatDateOnly(value);
+    }
 
     return value;
 
   };
 
+
+
+  // En Arbolado mostramos solamente los campos que realmente cambiaron,
+  // con nombres comprensibles. No modifica los datos del historial.
+  const formatArboladoHistoryDiff = (
+    oldValue: string | null,
+    newValue: string | null,
+  ): { before: string; after: string } => {
+    const parseObject = (raw: string | null): Record<string, unknown> | null => {
+      if (!raw) return {};
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const before = parseObject(oldValue);
+    const after = parseObject(newValue);
+    if (!before || !after) {
+      return {
+        before: formatHistoryValue(oldValue, "extra_data"),
+        after: formatHistoryValue(newValue, "extra_data"),
+      };
+    }
+
+    const labels: Record<string, string> = {
+      department: "Departamento",
+      depto: "Departamento",
+      level: "Nivel",
+      nivel: "Nivel",
+      description_type: "Descripción",
+      descripcion: "Descripción",
+      agent: "Agente",
+      agente: "Agente",
+      solution: "Solución",
+      solucion: "Solución",
+      observations: "Observaciones",
+      observaciones_originales: "Observaciones",
+      resolution_date: "Fecha de resolución",
+      fecha_resolucion_original_excel: "Fecha de resolución original (Excel)",
+      resolution_responsible: "Responsable de resolución",
+      responsable_de_resolucion: "Responsable de resolución",
+      medio_contacto_original: "Medio de contacto original",
+    };
+
+    const displayValue = (key: string, value: unknown): string => {
+      if (value === null || value === undefined || value === "") return "-";
+      if (typeof value === "boolean") return value ? "Sí" : "No";
+      if (typeof value === "string") {
+        if ((key.includes("date") || key.includes("fecha")) && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+          return formatDateOnly(value);
+        }
+        return value;
+      }
+      return typeof value === "object" ? JSON.stringify(value) : String(value);
+    };
+
+    const changedKeys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter((key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null));
+
+    if (changedKeys.length === 0) {
+      return { before: "Sin cambios en los campos", after: "Sin cambios en los campos" };
+    }
+
+    return {
+      before: changedKeys
+        .map((key) => `${labels[key] || key}: ${displayValue(key, before[key])}`)
+        .join("\n"),
+      after: changedKeys
+        .map((key) => `${labels[key] || key}: ${displayValue(key, after[key])}`)
+        .join("\n"),
+    };
+  };
 
 
   const cleanValue = (value?: string | number | null) => {
@@ -2213,7 +2307,7 @@ export default function ComplaintViewPage() {
 
 
 
-      {(profile?.role === "Admin" || profile?.role === "AdminLectura") && (
+      {canViewHistory && (
 
         <Card>
 
@@ -2287,7 +2381,9 @@ export default function ComplaintViewPage() {
 
                       <span className="font-medium">Antes:</span>{" "}
 
-                      {formatHistoryValue(item.old_value, item.field_name)}
+                      {isArbolado && item.field_name === "extra_data"
+                        ? formatArboladoHistoryDiff(item.old_value, item.new_value).before
+                        : formatHistoryValue(item.old_value, item.field_name)}
 
                     </p>
 
@@ -2297,7 +2393,9 @@ export default function ComplaintViewPage() {
 
                       <span className="font-medium">Después:</span>{" "}
 
-                      {formatHistoryValue(item.new_value, item.field_name)}
+                      {isArbolado && item.field_name === "extra_data"
+                        ? formatArboladoHistoryDiff(item.old_value, item.new_value).after
+                        : formatHistoryValue(item.new_value, item.field_name)}
 
                     </p>
 

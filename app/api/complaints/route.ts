@@ -272,7 +272,7 @@ export async function POST(request: NextRequest) {
 
     const { data: currentUser, error: userError } = await supabase
       .from("users")
-      .select("role")
+      .select("role, is_readonly")
       .eq("id", authUser.id)
       .single();
 
@@ -283,7 +283,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (currentUser.role === "AdminLectura") {
+    if (
+      currentUser.role === "AdminLectura" ||
+      currentUser.is_readonly === true
+    ) {
       return NextResponse.json(
         { error: "No autorizado. Usuario en modo solo lectura" },
         { status: 403 },

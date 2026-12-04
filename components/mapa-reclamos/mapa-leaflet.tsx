@@ -286,10 +286,6 @@ function ComplaintLayers({
 }) {
   const map = useMap();
 
-  const layerRef = useRef<L.LayerGroup | null>(
-    null
-  );
-
   const renderer = useMemo(
     () => L.canvas({ padding: 0.1 }),
     []
@@ -298,129 +294,108 @@ function ComplaintLayers({
   useEffect(() => {
     const layer = L.layerGroup().addTo(map);
 
-    layerRef.current = layer;
+    // Conservamos los marcadores por su clave. Antes se eliminaban TODOS
+    // en cada moveend, lo que cerraba el popup cuando Leaflet movía el mapa.
+    const markers = new Map<
+      string,
+      { marker: L.Marker | L.CircleMarker; detailed: boolean }
+    >();
 
     let scheduled = 0;
 
     const draw = () => {
-      layer.clearLayers();
-
       const bounds = map.getBounds().pad(0.04);
-
       const zoom = map.getZoom();
 
-      const visibleGroups = groups.filter(
-        (group) =>
-          bounds.contains(
-            L.latLng(group.lat, group.lng)
-          )
+      const visibleGroups = groups.filter((group) =>
+        bounds.contains(L.latLng(group.lat, group.lng))
       );
 
-      // ======================================
-      // MEJORA VISUAL
-      // Mostrar iconos desde zoom 14.
-      // Limitar iconos grandes para mantener
-      // un buen rendimiento.
-      // ======================================
-
+      // Misma política de iconos y rendimiento que la versión original.
       const showDetailedIcons =
-        zoom >= 14 &&
-        visibleGroups.length <= 700;
+        zoom >= 14 && visibleGroups.length <= 700;
+
+      const visibleKeys = new Set<string>();
 
       for (const group of visibleGroups) {
-        const point = L.latLng(
-          group.lat,
-          group.lng
-        );
+        visibleKeys.add(group.key);
 
-        const repeat =
-          group.complaints.length > 1;
+        const detailed =
+          group.complaints.length > 1 || showDetailedIcons;
 
-        const style = styleFor(
-          group.complaints[0].effectiveService
-        );
+        const previous = markers.get(group.key);
+
+        // No recrear un marcador que ya existe: su popup sigue abierto.
+        if (previous && previous.detailed === detailed) continue;
+
+        // Si cambió la modalidad de icono (por zoom), recrearlo.
+        if (previous) {
+          layer.removeLayer(previous.marker);
+          markers.delete(group.key);
+        }
+
+        const point = L.latLng(group.lat, group.lng);
+        const style = styleFor(group.complaints[0].effectiveService);
 
         let marker: L.Marker | L.CircleMarker;
 
-        if (repeat || showDetailedIcons) {
-          // Marcador completo con icono.
-          // Las direcciones reincidentes
-          // mantienen su numero.
-
+        if (detailed) {
           marker = L.marker(point, {
             icon: groupIcon(group),
             keyboard: false,
             interactive: true,
           });
         } else {
-          // Marcador compacto pero visible.
-          // Canvas permite dibujar muchos
-          // puntos sin crear miles de HTML.
-
           marker = L.circleMarker(point, {
             renderer,
-
             radius: 7.5,
-
             color: "#ffffff",
-
             weight: 2,
-
             fillColor: style.color,
-
             fillOpacity: 1,
-
             opacity: 1,
-
             bubblingMouseEvents: false,
           });
         }
 
-        marker.bindPopup(
-          () => popup(group),
-          {
-            maxWidth: 400,
-            minWidth: 260,
-            autoPanPaddingTopLeft: [
-              40,
-              120,
-            ],
-          }
-        );
+        marker.bindPopup(() => popup(group), {
+          maxWidth: 400,
+          minWidth: 260,
+          autoPanPaddingTopLeft: [40, 120],
+        });
 
         layer.addLayer(marker);
+        markers.set(group.key, { marker, detailed });
+      }
+
+      // Retirar únicamente los marcadores que salieron de la vista.
+      // Si su popup está abierto, se mantiene hasta que el usuario lo cierre.
+      for (const [key, entry] of markers) {
+        if (visibleKeys.has(key)) continue;
+        if (entry.marker.isPopupOpen()) continue;
+        layer.removeLayer(entry.marker);
+        markers.delete(key);
       }
     };
 
     const scheduleDraw = () => {
       window.cancelAnimationFrame(scheduled);
-
-      scheduled =
-        window.requestAnimationFrame(draw);
+      scheduled = window.requestAnimationFrame(draw);
     };
 
     draw();
 
-    map.on(
-      "moveend zoomend",
-      scheduleDraw
-    );
+    map.on("moveend zoomend", scheduleDraw);
+
+    // Al cerrar el popup, limpiamos marcadores fuera de la vista.
+    map.on("popupclose", scheduleDraw);
 
     return () => {
-      window.cancelAnimationFrame(
-        scheduled
-      );
-
-      map.off(
-        "moveend zoomend",
-        scheduleDraw
-      );
-
+      window.cancelAnimationFrame(scheduled);
+      map.off("moveend zoomend", scheduleDraw);
+      map.off("popupclose", scheduleDraw);
       map.removeLayer(layer);
-
-      if (layerRef.current === layer) {
-        layerRef.current = null;
-      }
+      markers.clear();
     };
   }, [groups, map, renderer]);
 
