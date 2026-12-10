@@ -8,6 +8,7 @@ type AlertSeverity = "high" | "medium" | "low";
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 
@@ -69,19 +70,19 @@ type ServiceRelation =
 
   | {
 
-      id: number;
+    id: number;
 
-      name: string;
+    name: string;
 
-    }
+  }
 
   | {
 
-      id: number;
+    id: number;
 
-      name: string;
+    name: string;
 
-    }[]
+  }[]
 
   | null;
 
@@ -181,7 +182,9 @@ function isServiciosPublicosService(
 
     name.includes("motonivelacion") ||
 
-    name.includes("canales y desagues")
+    name.includes("canales y desagues") ||
+
+    name.includes("jornadas integrales")
 
   );
 
@@ -733,10 +736,10 @@ export async function getAlerts() {
         complaint.complainant_name,
 
       serviceId: complaint.service_id,
-
       serviceName:
-
-        getServiceName(complaint.services),
+        complaint.form_variant === "arbolado"
+          ? "Arbolado"
+          : getServiceName(complaint.services),
 
       zone: complaint.zone,
 

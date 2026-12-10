@@ -96,6 +96,7 @@ interface DashboardStats {
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 

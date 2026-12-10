@@ -146,6 +146,7 @@ const MATIAS_CALMELS_EMAIL = "matiascvet@gmail.com";
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 
@@ -228,6 +229,9 @@ export default async function AccesosPage() {
     SERVICIOS_PUBLICOS_EMAILS
       .map(normalizeText)
       .includes(userEmail);
+
+  const isMartinComplaintsReadOnly =
+    user.id === "35c4069b-21d0-4795-93b3-08a053a5b0e8";
 
   const isBarridoUser = BARRIDO_EMAILS
     .map(normalizeText)
@@ -524,6 +528,7 @@ export default async function AccesosPage() {
         return (
           item.key === "work_orders" ||
           item.key === "vehicle_fleet" ||
+          (isMartinComplaintsReadOnly && item.key === "complaints") ||
           (isBarridoUser && (item.key === "sweeping_map" || item.key === "grading_map"))
         );
       }
@@ -743,7 +748,9 @@ export default async function AccesosPage() {
             Modo:{" "}
             {profile.is_readonly
               ? "Solo lectura"
-              : "Edición habilitada"}
+              : isMartinComplaintsReadOnly
+                ? "Edición habilitada en módulos autorizados; Reclamos: solo lectura"
+                : "Edición habilitada"}
           </span>
         </CardContent>
       </Card>
