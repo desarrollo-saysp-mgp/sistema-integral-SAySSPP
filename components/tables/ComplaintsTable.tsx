@@ -48,6 +48,7 @@ import { useUser } from "@/hooks/useUser";
 const ITEMS_PER_PAGE = 20;
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 const GIRSU_EMAIL = "direccióngirsupico@gmail.com";
@@ -64,6 +65,7 @@ const SERVICIOS_PUBLICOS_NAMES = new Set([
   "canales y desagues",
   "motonivelacion",
   "riego",
+  "jornadas integrales",
 ]);
 
 const parseLocalDate = (dateStr?: string | null): Date | null => {
@@ -250,7 +252,7 @@ const getComplaintDisplayData = (
 
   const resolutionDetailLabel =
     typeof complaint.resolution_detail === "string" &&
-    complaint.resolution_detail.trim()
+      complaint.resolution_detail.trim()
       ? complaint.resolution_detail.trim()
       : "-";
 
@@ -323,8 +325,15 @@ export function ComplaintsTable({
   const isUserReadOnly =
     (profile as (User & { is_readonly?: boolean }) | null)?.is_readonly === true;
 
+  const isMartinReadOnly =
+    profile?.email?.trim().toLowerCase() ===
+    "martincornejo.gp@gmail.com";
+
   const isReadOnly =
-    profile?.role === "AdminLectura" || isGirsuUser || isUserReadOnly;
+    profile?.role === "AdminLectura" ||
+    isGirsuUser ||
+    isUserReadOnly ||
+    isMartinReadOnly;
   const isArboladoUser = profile?.role === "ReclamosArbolado";
   const isZyVUser = profile?.role === "ReclamosZyV";
   const isServiciosPublicosUser =
@@ -628,7 +637,7 @@ export function ComplaintsTable({
     setResolutionModalComplaint(complaint);
     setResolutionModalDate(
       currentDate ??
-        (options?.forceResolved ? new Date().toISOString().slice(0, 10) : ""),
+      (options?.forceResolved ? new Date().toISOString().slice(0, 10) : ""),
     );
     setResolutionModalSeen(currentTracking.seen);
     setResolutionModalObservations(currentTracking.observations);
@@ -1326,10 +1335,10 @@ export function ComplaintsTable({
           isResolved ? display.resolutionDetailLabel : "-",
           ...(pdfIncludesServiciosPublicosTracking
             ? [
-                isServiciosPublicosComplaint(item)
-                  ? spTrackingData.observations || "-"
-                  : "-",
-              ]
+              isServiciosPublicosComplaint(item)
+                ? spTrackingData.observations || "-"
+                : "-",
+            ]
             : []),
           currentStatus,
         ];
@@ -1369,56 +1378,56 @@ export function ComplaintsTable({
         },
         columnStyles: isArboladoUser
           ? {
-              0: { cellWidth: 11 },
-              1: { cellWidth: 17 },
-              2: { cellWidth: 24 },
-              3: { cellWidth: 52 },
-              4: { cellWidth: 22 },
-              5: { cellWidth: 16 },
-              6: { cellWidth: 28 },
-              7: { cellWidth: 18 },
-              8: { cellWidth: 32 },
-              9: { cellWidth: 22 },
-              10: { cellWidth: 18 },
-            }
+            0: { cellWidth: 11 },
+            1: { cellWidth: 17 },
+            2: { cellWidth: 24 },
+            3: { cellWidth: 52 },
+            4: { cellWidth: 22 },
+            5: { cellWidth: 16 },
+            6: { cellWidth: 28 },
+            7: { cellWidth: 18 },
+            8: { cellWidth: 32 },
+            9: { cellWidth: 22 },
+            10: { cellWidth: 18 },
+          }
           : isZyVUser
             ? {
-                0: { cellWidth: 12 },
-                1: { cellWidth: 20 },
-                2: { cellWidth: 32 },
-                3: { cellWidth: 56 },
-                4: { cellWidth: 28 },
-                5: { cellWidth: 38 },
-                6: { cellWidth: 22 },
-                7: { cellWidth: 22 },
-                8: { cellWidth: 22 },
-              }
+              0: { cellWidth: 12 },
+              1: { cellWidth: 20 },
+              2: { cellWidth: 32 },
+              3: { cellWidth: 56 },
+              4: { cellWidth: 28 },
+              5: { cellWidth: 38 },
+              6: { cellWidth: 22 },
+              7: { cellWidth: 22 },
+              8: { cellWidth: 22 },
+            }
             : pdfIncludesServiciosPublicosTracking
               ? {
-                  0: { cellWidth: 10 },
-                  1: { cellWidth: 17 },
-                  2: { cellWidth: 24 },
-                  3: { cellWidth: 36 },
-                  4: { cellWidth: 24 },
-                  5: { cellWidth: 26 },
-                  6: { cellWidth: 36 },
-                  7: { cellWidth: 20 },
-                  8: { cellWidth: 30 },
-                  9: { cellWidth: 34 },
-                  10: { cellWidth: 20 },
-                }
+                0: { cellWidth: 10 },
+                1: { cellWidth: 17 },
+                2: { cellWidth: 24 },
+                3: { cellWidth: 36 },
+                4: { cellWidth: 24 },
+                5: { cellWidth: 26 },
+                6: { cellWidth: 36 },
+                7: { cellWidth: 20 },
+                8: { cellWidth: 30 },
+                9: { cellWidth: 34 },
+                10: { cellWidth: 20 },
+              }
               : {
-                  0: { cellWidth: 11 },
-                  1: { cellWidth: 18 },
-                  2: { cellWidth: 28 },
-                  3: { cellWidth: 42 },
-                  4: { cellWidth: 27 },
-                  5: { cellWidth: 30 },
-                  6: { cellWidth: 48 },
-                  7: { cellWidth: 22 },
-                  8: { cellWidth: 42 },
-                  9: { cellWidth: 20 },
-                },
+                0: { cellWidth: 11 },
+                1: { cellWidth: 18 },
+                2: { cellWidth: 28 },
+                3: { cellWidth: 42 },
+                4: { cellWidth: 27 },
+                5: { cellWidth: 30 },
+                6: { cellWidth: 48 },
+                7: { cellWidth: 22 },
+                8: { cellWidth: 42 },
+                9: { cellWidth: 20 },
+              },
         didParseCell: (data: CellHookData) => {
           const statusColumnIndex = isArboladoUser
             ? 10
@@ -1879,11 +1888,10 @@ export function ComplaintsTable({
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
                             <CalendarCheck
-                              className={`h-4 w-4 ${
-                                hasResolutionDate
+                              className={`h-4 w-4 ${hasResolutionDate
                                   ? "text-emerald-600"
                                   : "text-muted-foreground"
-                              }`}
+                                }`}
                             />
                           )}
                           Fecha
@@ -1892,45 +1900,44 @@ export function ComplaintsTable({
 
                       {complaintStatus === "Resuelto" &&
                         canViewResolutionFollowupCall && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void toggleResolutionFollowupCall(complaint)}
-                          disabled={
-                            updatingFollowupCall === complaint.id ||
-                            !canEditResolutionFollowupCall
-                          }
-                          title={
-                            getResolutionFollowupCalled(complaint)
-                              ? canEditResolutionFollowupCall
-                                ? "Ya se llamó. Tocar para desmarcar"
-                                : "Ya se realizó la llamada de seguimiento"
-                              : canEditResolutionFollowupCall
-                                ? "Marcar llamada de seguimiento"
-                                : "Todavía no se registró la llamada de seguimiento"
-                          }
-                          className={`gap-2 ${
-                            getResolutionFollowupCalled(complaint)
-                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
-                              : ""
-                          }`}
-                        >
-                          {updatingFollowupCall === complaint.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : getResolutionFollowupCalled(complaint) ? (
-                            <span className="relative inline-flex h-5 w-5 items-center justify-center">
-                              <Phone className="h-4 w-4 text-emerald-600" />
-                              <CheckCircle2 className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-background text-emerald-600" />
-                            </span>
-                          ) : (
-                            <Phone className="h-4 w-4 text-muted-foreground" />
-                          )}
-                          {getResolutionFollowupCalled(complaint)
-                            ? "Llamado"
-                            : "Llamada"}
-                        </Button>
-                      )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void toggleResolutionFollowupCall(complaint)}
+                            disabled={
+                              updatingFollowupCall === complaint.id ||
+                              !canEditResolutionFollowupCall
+                            }
+                            title={
+                              getResolutionFollowupCalled(complaint)
+                                ? canEditResolutionFollowupCall
+                                  ? "Ya se llamó. Tocar para desmarcar"
+                                  : "Ya se realizó la llamada de seguimiento"
+                                : canEditResolutionFollowupCall
+                                  ? "Marcar llamada de seguimiento"
+                                  : "Todavía no se registró la llamada de seguimiento"
+                            }
+                            className={`gap-2 ${getResolutionFollowupCalled(complaint)
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600"
+                                : ""
+                              }`}
+                          >
+                            {updatingFollowupCall === complaint.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : getResolutionFollowupCalled(complaint) ? (
+                              <span className="relative inline-flex h-5 w-5 items-center justify-center">
+                                <Phone className="h-4 w-4 text-emerald-600" />
+                                <CheckCircle2 className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-background text-emerald-600" />
+                              </span>
+                            ) : (
+                              <Phone className="h-4 w-4 text-muted-foreground" />
+                            )}
+                            {getResolutionFollowupCalled(complaint)
+                              ? "Llamado"
+                              : "Llamada"}
+                          </Button>
+                        )}
 
                       {canEditComplaint && (
                         <Button
@@ -2123,11 +2130,10 @@ export function ComplaintsTable({
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
                             <CalendarCheck
-                              className={`h-4 w-4 ${
-                                hasResolutionDate
+                              className={`h-4 w-4 ${hasResolutionDate
                                   ? "text-emerald-600"
                                   : "text-muted-foreground"
-                              }`}
+                                }`}
                             />
                           )}
                         </Button>
@@ -2135,38 +2141,38 @@ export function ComplaintsTable({
 
                       {complaintStatus === "Resuelto" &&
                         canViewResolutionFollowupCall && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void toggleResolutionFollowupCall(complaint)}
-                          disabled={
-                            updatingFollowupCall === complaint.id ||
-                            !canEditResolutionFollowupCall
-                          }
-                          title={
-                            getResolutionFollowupCalled(complaint)
-                              ? canEditResolutionFollowupCall
-                                ? "Ya se llamó. Tocar para desmarcar"
-                                : "Ya se realizó la llamada de seguimiento"
-                              : canEditResolutionFollowupCall
-                                ? "Marcar llamada de seguimiento"
-                                : "Todavía no se registró la llamada de seguimiento"
-                          }
-                          className="h-8 w-8 p-0 transition-all hover:bg-accent active:scale-95"
-                        >
-                          {updatingFollowupCall === complaint.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : getResolutionFollowupCalled(complaint) ? (
-                            <span className="relative inline-flex h-5 w-5 items-center justify-center">
-                              <Phone className="h-4 w-4 text-emerald-600" />
-                              <CheckCircle2 className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-background text-emerald-600" />
-                            </span>
-                          ) : (
-                            <Phone className="h-4 w-4 text-muted-foreground" />
-                          )}
-                        </Button>
-                      )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void toggleResolutionFollowupCall(complaint)}
+                            disabled={
+                              updatingFollowupCall === complaint.id ||
+                              !canEditResolutionFollowupCall
+                            }
+                            title={
+                              getResolutionFollowupCalled(complaint)
+                                ? canEditResolutionFollowupCall
+                                  ? "Ya se llamó. Tocar para desmarcar"
+                                  : "Ya se realizó la llamada de seguimiento"
+                                : canEditResolutionFollowupCall
+                                  ? "Marcar llamada de seguimiento"
+                                  : "Todavía no se registró la llamada de seguimiento"
+                            }
+                            className="h-8 w-8 p-0 transition-all hover:bg-accent active:scale-95"
+                          >
+                            {updatingFollowupCall === complaint.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : getResolutionFollowupCalled(complaint) ? (
+                              <span className="relative inline-flex h-5 w-5 items-center justify-center">
+                                <Phone className="h-4 w-4 text-emerald-600" />
+                                <CheckCircle2 className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-background text-emerald-600" />
+                              </span>
+                            ) : (
+                              <Phone className="h-4 w-4 text-muted-foreground" />
+                            )}
+                          </Button>
+                        )}
 
                       {canEditComplaint && (
                         <Button
@@ -2269,7 +2275,7 @@ export function ComplaintsTable({
                           {showServiciosPublicosTrackingColumns && (
                             <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
                               {isServiciosPublicosComplaint(complaint) &&
-                              spTrackingData.seen ? (
+                                spTrackingData.seen ? (
                                 <Badge className="border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50">
                                   Visto
                                 </Badge>
@@ -2432,16 +2438,16 @@ export function ComplaintsTable({
               )}
               {canEditServiciosPublicosTracking &&
                 isServiciosPublicosComplaint(resolutionModalComplaint) && (
-                <label className="flex items-center gap-3 rounded-xl border bg-muted/30 px-3 py-3 text-sm">
-                  <Checkbox
-                    checked={resolutionModalSeen}
-                    onCheckedChange={(checked) =>
-                      setResolutionModalSeen(Boolean(checked))
-                    }
-                  />
-                  <span>Marcar como visto</span>
-                </label>
-              )}
+                  <label className="flex items-center gap-3 rounded-xl border bg-muted/30 px-3 py-3 text-sm">
+                    <Checkbox
+                      checked={resolutionModalSeen}
+                      onCheckedChange={(checked) =>
+                        setResolutionModalSeen(Boolean(checked))
+                      }
+                    />
+                    <span>Marcar como visto</span>
+                  </label>
+                )}
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">
@@ -2472,21 +2478,21 @@ export function ComplaintsTable({
 
               {canEditServiciosPublicosTracking &&
                 isServiciosPublicosComplaint(resolutionModalComplaint) && (
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">
-                    Observación de Servicios Públicos
-                  </label>
-                  <textarea
-                    value={resolutionModalObservations}
-                    onChange={(e) =>
-                      setResolutionModalObservations(e.target.value)
-                    }
-                    rows={4}
-                    placeholder="Escribí una observación..."
-                    className="w-full resize-none rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                </div>
-              )}
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">
+                      Observación de Servicios Públicos
+                    </label>
+                    <textarea
+                      value={resolutionModalObservations}
+                      onChange={(e) =>
+                        setResolutionModalObservations(e.target.value)
+                      }
+                      rows={4}
+                      placeholder="Escribí una observación..."
+                      className="w-full resize-none rounded-xl border border-input bg-background px-3 py-2 text-sm outline-none transition placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </div>
+                )}
             </div>
 
             <div className="mt-5 flex justify-between gap-2">

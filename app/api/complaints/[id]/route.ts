@@ -142,6 +142,7 @@ const getArgentinaCurrentDate = (): string => {
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 
@@ -485,7 +486,10 @@ export async function PATCH(
 
     // Bloqueo individual: las cuentas marcadas como solo lectura
     // pueden consultar, pero no modificar ni eliminar reclamos.
-    if (currentUser.is_readonly === true) {
+    if (
+      currentUser.is_readonly === true ||
+      authUser.id === "35c4069b-21d0-4795-93b3-08a053a5b0e8"
+    ) {
       return NextResponse.json(
         { error: "Tu cuenta tiene permisos de solo lectura" },
         { status: 403 },
@@ -1060,7 +1064,7 @@ export async function PATCH(
 
         currentComplaint.extra_data &&
 
-        typeof currentComplaint.extra_data === "object"
+          typeof currentComplaint.extra_data === "object"
 
           ? currentComplaint.extra_data
 
@@ -1140,7 +1144,7 @@ export async function PATCH(
 
         currentComplaint.extra_data &&
 
-        typeof currentComplaint.extra_data === "object"
+          typeof currentComplaint.extra_data === "object"
 
           ? currentComplaint.extra_data
 
@@ -1276,7 +1280,7 @@ export async function PATCH(
 
         currentComplaint.extra_data &&
 
-        typeof currentComplaint.extra_data === "object"
+          typeof currentComplaint.extra_data === "object"
 
           ? currentComplaint.extra_data
 
@@ -1334,7 +1338,7 @@ export async function PATCH(
 
         currentComplaint.extra_data &&
 
-        typeof currentComplaint.extra_data === "object"
+          typeof currentComplaint.extra_data === "object"
 
           ? currentComplaint.extra_data
 
@@ -1405,7 +1409,7 @@ export async function PATCH(
 
       (body.address ? body.address.trim() : "") !==
 
-        (currentComplaint.address ?? "").trim();
+      (currentComplaint.address ?? "").trim();
 
 
 
@@ -1415,7 +1419,7 @@ export async function PATCH(
 
       (body.street_number ? body.street_number.trim() : "") !==
 
-        (currentComplaint.street_number ?? "").trim();
+      (currentComplaint.street_number ?? "").trim();
 
 
 
@@ -1743,7 +1747,10 @@ export async function DELETE(
 
     // Bloqueo individual: las cuentas marcadas como solo lectura
     // pueden consultar, pero no modificar ni eliminar reclamos.
-    if (currentUser.is_readonly === true) {
+    if (
+      currentUser.is_readonly === true ||
+      authUser.id === "35c4069b-21d0-4795-93b3-08a053a5b0e8"
+    ) {
       return NextResponse.json(
         { error: "Tu cuenta tiene permisos de solo lectura" },
         { status: 403 },

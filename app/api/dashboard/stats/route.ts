@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 
@@ -24,7 +25,8 @@ const isServiciosPublicosService = (serviceName?: string | null) => {
     name.includes("barrido") ||
     name.includes("riego") ||
     name.includes("motonivelacion") ||
-    name.includes("canales y desagues")
+    name.includes("canales y desagues") ||
+    name.includes("jornadas integrales")
   );
 };
 

@@ -227,23 +227,23 @@ export async function GET(request: NextRequest) {
     const safeComplaints =
       currentUser.role === "ReclamosArbolado"
         ? allComplaints.filter(
-            (c) =>
-              c.form_variant === "arbolado" ||
-              arboladoServiceIds.includes(c.service_id),
-          )
+          (c) =>
+            c.form_variant === "arbolado" ||
+            arboladoServiceIds.includes(c.service_id),
+        )
         : currentUser.role === "ReclamosZyV"
           ? allComplaints.filter(
-              (c) =>
-                c.form_variant === "zyv" ||
-                zyvServiceIds.includes(c.service_id),
-            )
+            (c) =>
+              c.form_variant === "zyv" ||
+              zyvServiceIds.includes(c.service_id),
+          )
           : currentUser.role === "Reclamos"
             ? allComplaints.filter(
-                (c) =>
-                  c.form_variant === "general" ||
-                  c.form_variant === "import_excel" ||
-                  c.form_variant == null,
-              )
+              (c) =>
+                c.form_variant === "general" ||
+                c.form_variant === "import_excel" ||
+                c.form_variant == null,
+            )
             : allComplaints;
 
     return NextResponse.json({ data: safeComplaints });
@@ -285,7 +285,8 @@ export async function POST(request: NextRequest) {
 
     if (
       currentUser.role === "AdminLectura" ||
-      currentUser.is_readonly === true
+      currentUser.is_readonly === true ||
+      authUser.id === "35c4069b-21d0-4795-93b3-08a053a5b0e8"
     ) {
       return NextResponse.json(
         { error: "No autorizado. Usuario en modo solo lectura" },

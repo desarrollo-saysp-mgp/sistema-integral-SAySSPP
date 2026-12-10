@@ -204,7 +204,11 @@ export function Navbar() {
             ? "DirectorZyV"
             : profile?.role || "";
 
-  const canCreateComplaints = !isServiciosPublicosUser && !isGirsuUser;
+  const isMartinReadOnly =
+    normalizedProfileEmail === "martincornejo.gp@gmail.com";
+
+  const canCreateComplaints =
+    !isServiciosPublicosUser && !isGirsuUser && !isMartinReadOnly;
 
   useEffect(() => {
 

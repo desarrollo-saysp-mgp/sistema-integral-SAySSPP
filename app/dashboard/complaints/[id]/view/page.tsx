@@ -231,6 +231,7 @@ const normalizeText = (value: string) =>
 
 const SERVICIOS_PUBLICOS_EMAILS = [
   "adm.serviciospublicos.mgp@gmail.com",
+  "martincornejo.gp@gmail.com",
   "waldaquin84@gmail.com",
 ];
 
@@ -248,7 +249,9 @@ const isServiciosPublicosService = (serviceName: string) => {
 
     normalized.includes("motonivelacion") ||
 
-    normalized.includes("canales y desagues")
+    normalized.includes("canales y desagues") ||
+
+    normalized.includes("jornadas integrales")
 
   );
 
