@@ -5793,13 +5793,13 @@ export function FichaVehiculoClient({
                                     className="h-full min-h-[360px] w-full object-contain"
                                 />
                             ) : (
-                                <div className="flex flex-col items-center gap-3 text-muted-foreground">
-                                    <Car className="h-16 w-16" />
-
-                                    <span className="text-sm">
-                                        Sin imagen cargada
-                                    </span>
-                                </div>
+                                <img
+                                    src="/planta-vehicular-foto-pendiente.png"
+                                    alt="Foto pendiente de carga - Planta Vehicular de General Pico"
+                                    loading="eager"
+                                    decoding="async"
+                                    className="h-full min-h-[360px] w-full object-contain"
+                                />
                             )}
                         </div>
                     </Card>
