@@ -1541,6 +1541,183 @@ export default function StatsPage() {
     return y + 8;
   };
 
+  // Informe independiente para compartir con las direcciones municipales.
+  // Usa exactamente las estadísticas y los filtros ya aplicados en pantalla.
+  const exportResolutionTimesPdf = () => {
+    const resolution = stats?.resolutionTimes;
+    if (!stats || !resolution) {
+      toast.error("No hay tiempos de resolución para exportar");
+      return;
+    }
+
+    try {
+      const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 15;
+      const contentWidth = pageWidth - margin * 2;
+      const exportDate = new Date().toLocaleString("es-AR", {
+        day: "2-digit", month: "2-digit", year: "numeric",
+        hour: "2-digit", minute: "2-digit",
+      });
+      const fmt = (value: number, digits = 1) => value.toLocaleString("es-AR", {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      });
+      const fmtInt = (value: number) => value.toLocaleString("es-AR");
+      const validCount = resolution.resolvedWithValidDates;
+      const resolvedCount = resolution.resolvedCount ?? filteredResolvedCount;
+      const missingCount = resolution.resolvedWithoutValidDates ?? Math.max(resolvedCount - validCount, 0);
+      const pendingCount = resolution.notResolvedCount ?? Math.max(stats.total - resolvedCount, 0);
+
+      const drawPage = (sectionTitle: string, subtitle: string) => {
+        doc.setFillColor(0, 151, 116);
+        doc.rect(0, 0, pageWidth, 26, "F");
+        doc.setTextColor(255, 255, 255);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(16);
+        doc.text("TIEMPOS DE RESOLUCIÓN DE RECLAMOS", margin, 11);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.text("Sistema Integral SAySSPP | Municipalidad de General Pico", margin, 18);
+        doc.text(`Emitido: ${exportDate}`, pageWidth - margin, 18, { align: "right" });
+
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(22, 42, 52);
+        doc.setFontSize(14);
+        doc.text(sectionTitle, margin, 38);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(86, 101, 113);
+        doc.text(subtitle, margin, 45);
+
+        const filterLines = doc.splitTextToSize(`Filtros aplicados: ${filterLabel}`, contentWidth);
+        doc.setFontSize(8);
+        doc.setTextColor(76, 90, 104);
+        doc.text(filterLines, margin, 52);
+        const contentY = 55 + filterLines.length * 3.5;
+        return contentY;
+      };
+
+      const drawBarRows = (
+        items: ResolutionTimeStat[],
+        startY: number,
+        rowHeight = 14,
+      ) => {
+        const max = Math.max(1, ...items.map((item) => item.averageDays));
+        const left = margin + 2;
+        const barX = margin + 87;
+        const barWidth = contentWidth - 126;
+        items.forEach((item, index) => {
+          const y = startY + index * rowHeight;
+          if (index % 2 === 0) {
+            doc.setFillColor(246, 249, 249);
+            doc.roundedRect(margin, y - 4, contentWidth, rowHeight - 1, 2, 2, "F");
+          }
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9);
+          doc.setTextColor(30, 49, 58);
+          const name = doc.splitTextToSize(item.name, 82)[0] ?? item.name;
+          doc.text(name, left, y + 1.5);
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(7.5);
+          doc.setTextColor(97, 109, 120);
+          doc.text(`${fmtInt(item.count)} reclamos con fechas válidas`, left, y + 5.7);
+          doc.setFillColor(229, 237, 235);
+          doc.roundedRect(barX, y - 0.5, barWidth, 6, 2, 2, "F");
+          doc.setFillColor(0, 173, 137);
+          const w = Math.min(barWidth, Math.max(0, barWidth * item.averageDays / max));
+          if (w > 0) doc.roundedRect(barX, y - 0.5, w, 6, 2, 2, "F");
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(10);
+          doc.setTextColor(0, 123, 94);
+          doc.text(`${fmt(item.averageDays)} días`, pageWidth - margin - 2, y + 3.5, { align: "right" });
+        });
+      };
+
+      // Página 1: indicadores y comparación por dirección.
+      let startY = drawPage(
+        "Resumen ejecutivo",
+        "Tiempo transcurrido desde el ingreso hasta la resolución registrada",
+      );
+      const indicatorY = Math.max(startY + 3, 66);
+      const indicators = [
+        { label: "Promedio general", value: resolution.overallAverageDays == null ? "Sin datos" : `${fmt(resolution.overallAverageDays)} días` },
+        { label: "Mediana", value: resolution.medianDays == null ? "Sin datos" : `${fmt(resolution.medianDays)} días` },
+        { label: "Resueltos con fechas válidas", value: fmtInt(validCount) },
+        { label: "Resueltos sin fechas válidas", value: fmtInt(missingCount) },
+      ];
+      const gap = 4;
+      const cardWidth = (contentWidth - gap * 3) / 4;
+      indicators.forEach((card, index) => {
+        const x = margin + index * (cardWidth + gap);
+        doc.setFillColor(237, 249, 245);
+        doc.setDrawColor(195, 232, 221);
+        doc.roundedRect(x, indicatorY, cardWidth, 22, 3, 3, "FD");
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(80, 99, 107);
+        doc.setFontSize(8);
+        doc.text(card.label, x + 4, indicatorY + 7);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(0, 119, 91);
+        doc.setFontSize(15);
+        doc.text(card.value, x + 4, indicatorY + 17);
+      });
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(31, 51, 60);
+      doc.setFontSize(11);
+      doc.text("Promedio de resolución por dirección", margin, indicatorY + 33);
+      drawBarRows(resolution.byDirection, indicatorY + 43, 15);
+      const noteY = Math.max(indicatorY + 43 + resolution.byDirection.length * 15 + 3, 173);
+      if (noteY < pageHeight - 13) {
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(90, 103, 114);
+        doc.setFontSize(8);
+        doc.text(`Alcance: ${fmtInt(stats.total)} reclamos bajo los filtros | ${fmtInt(resolvedCount)} resueltos | ${fmtInt(pendingCount)} pendientes/no resueltos.`, margin, noteY);
+      }
+
+      // Páginas siguientes: servicio por servicio, paginados sin recortes.
+      const perPage = 9;
+      const services = [...resolution.byService].sort((a, b) => b.averageDays - a.averageDays);
+      for (let i = 0; i < services.length; i += perPage) {
+        doc.addPage();
+        startY = drawPage(
+          `Tiempo promedio por servicio${services.length > perPage ? ` (${Math.floor(i / perPage) + 1}/${Math.ceil(services.length / perPage)})` : ""}`,
+          "Comparación en días calendario; la barra se escala respecto del mayor promedio de esta página.",
+        );
+        drawBarRows(services.slice(i, i + perPage), Math.max(startY + 8, 70), 14);
+      }
+
+      // Si no hay servicios, mantener el reporte legible igualmente.
+      if (services.length === 0) {
+        doc.addPage();
+        startY = drawPage("Tiempo promedio por servicio", "Comparación de servicios municipales");
+        doc.setFontSize(11);
+        doc.setTextColor(90, 103, 114);
+        doc.text("No hay servicios con fechas válidas para los filtros elegidos.", margin, startY + 12);
+      }
+
+      const pages = doc.getNumberOfPages();
+      for (let page = 1; page <= pages; page++) {
+        doc.setPage(page);
+        doc.setDrawColor(221, 230, 230);
+        doc.line(margin, pageHeight - 12, pageWidth - margin, pageHeight - 12);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+        doc.setTextColor(98, 110, 120);
+        doc.text("Base: reclamos en estado Resuelto con fecha de ingreso y resolución válidas. Promedios en días calendario.", margin, pageHeight - 7);
+        doc.text(`Página ${page} de ${pages}`, pageWidth - margin, pageHeight - 7, { align: "right" });
+      }
+
+      const suffix = dateFrom || dateTo ? `_${dateFrom || "inicio"}_${dateTo || "hoy"}` : "";
+      doc.save(`informe_tiempos_resolucion${suffix}.pdf`);
+      toast.success("Informe de tiempos de resolución exportado correctamente");
+    } catch (error) {
+      console.error("Error al exportar tiempos de resolución:", error);
+      toast.error("No se pudo exportar el informe de tiempos de resolución");
+    }
+  };
+
   const exportPdf = () => {
     if (!stats) {
       toast.error("No hay estadísticas para exportar");
@@ -2243,6 +2420,26 @@ export default function StatsPage() {
             <span className="inline-flex w-fit items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
               Solo reclamos resueltos con fechas válidas
             </span>
+          </div>
+
+          {/* Exportación específica de esta sección, separada del PDF general. */}
+          <div className="flex flex-col gap-3 rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-4 shadow-sm dark:border-emerald-800 dark:bg-emerald-950/30 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                Informe de gestión para directores
+              </p>
+              <p className="mt-1 text-xs text-emerald-800 dark:text-emerald-300">
+                PDF independiente: resumen, tiempos por dirección y gráficos por servicio, con los filtros actuales.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={exportResolutionTimesPdf}
+              className="h-11 shrink-0 bg-emerald-700 px-5 font-bold text-white shadow-sm hover:bg-emerald-800"
+            >
+              <Download className="mr-2 h-4 w-4" />
+              Exportar PDF de tiempos
+            </Button>
           </div>
 
           <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
