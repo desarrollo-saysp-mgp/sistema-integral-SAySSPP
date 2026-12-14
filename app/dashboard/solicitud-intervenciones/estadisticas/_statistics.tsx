@@ -114,7 +114,7 @@ function VerticalBars({ data, onSelect, selected, colors }: { data: Segment[]; o
 }
 
 function ComparisonVerticalBars({ rows, yearA, yearB, onSelect }: { rows: { name: string; a: number; b: number }[]; yearA: string; yearB: string; onSelect?: (name: string) => void }) {
-  if (!rows.length) return <p className="py-7 text-center text-sm text-muted-foreground">No hay datos comparables.</p>;
+  if (!rows.length || yearA === yearB) return <p className="py-7 text-center text-sm text-muted-foreground">Elegí dos años diferentes para comparar.</p>;
   const max = Math.max(1, ...rows.flatMap(r => [r.a, r.b]));
   return <div className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs font-medium"><span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-[#0284c7]" />{yearA}</span><span className="flex items-center gap-2"><i className="h-3 w-3 rounded-sm bg-[#00A27F]" />{yearB}</span></div>
@@ -124,7 +124,7 @@ function ComparisonVerticalBars({ rows, yearA, yearB, onSelect }: { rows: { name
           title={`${r.name}: ${yearA}: ${fmt(r.a)}; ${yearB}: ${fmt(r.b)}`}
           className={`group flex min-w-0 flex-col items-center rounded-lg py-1 ${focusClass} ${onSelect ? 'hover:bg-muted/50' : 'cursor-default'}`}>
           <div className="flex h-[158px] w-full items-end justify-center gap-1 border-b border-border/80">
-            {([{value:r.a,color:'#0284c7',year:yearA},{value:r.b,color:'#00A27F',year:yearB}]).map(bar => <div key={bar.year} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end">
+            {([{value:r.a,color:'#0284c7',year:yearA},{value:r.b,color:'#00A27F',year:yearB}]).map(bar => <div key={`${bar.year}-${bar.color}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end">
               <strong className="mb-1 text-[10px] font-bold tabular-nums">{fmt(bar.value)}</strong>
               <div className="w-[min(80%,30px)] rounded-t-md transition-[filter] group-hover:brightness-110" style={{height:`${bar.value ? Math.max(3, 125*bar.value/max) : 0}px`,backgroundColor:bar.color}} />
             </div>)}
@@ -133,7 +133,12 @@ function ComparisonVerticalBars({ rows, yearA, yearB, onSelect }: { rows: { name
         </button>)}
       </div>
     </div>
-    <p className="text-[11px] text-muted-foreground">Comparación de solicitudes registradas en ambos años.</p>
+    <div className="overflow-x-auto rounded-lg border border-border/70">
+      <table className="w-full min-w-[320px] text-xs"><thead><tr className="border-b bg-muted/30 text-muted-foreground"><th className="px-3 py-2 text-left">Categoría</th><th className="px-3 py-2 text-right">{yearA}</th><th className="px-3 py-2 text-right">{yearB}</th></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.name} className="border-b last:border-0"><th className="px-3 py-2 text-left font-medium">{r.name}</th><td className="px-3 py-2 text-right tabular-nums">{fmt(r.a)}</td><td className="px-3 py-2 text-right tabular-nums">{fmt(r.b)}</td></tr>)}</tbody>
+      </table>
+    </div>
+    <p className="text-[11px] text-muted-foreground">Los números son solicitudes registradas (no cantidad de árboles). Azul = {yearA}; verde = {yearB}. Tocá una categoría para filtrar, cuando esté habilitado.</p>
   </div>;
 }
 
@@ -192,6 +197,7 @@ export function InterventionStatistics({ records, totalRows, limited }: Props) {
   const kinds = useMemo(() => tally(records, r => label(r.tipo)).map(x => x.name), [records]);
   const states = useMemo(() => tally(records, r => label(r.estado)).map(x => x.name), [records]);
   const invalidRange = !!(from && to && from > to);
+  const singleYear = scope === "comparacion" && yearA === yearB;
 
   const inFilters = (r: Row) => {
     if (tipo && label(r.tipo) !== tipo) return false;
@@ -272,6 +278,73 @@ export function InterventionStatistics({ records, totalRows, limited }: Props) {
   const aRate = percent(sum(a, r => norm(r.estado) === "AUTORIZADO"), sum(a, r => ["AUTORIZADO", "DENEGADO", "DENEGADA"].includes(norm(r.estado))));
   const bRate = percent(sum(b, r => norm(r.estado) === "AUTORIZADO"), sum(b, r => ["AUTORIZADO", "DENEGADO", "DENEGADA"].includes(norm(r.estado))));
 
+  // Resumen tabulado: exactamente los mismos registros y filtros que usan los gráficos.
+  // Las variaciones se calculan respecto del año inicial, sin modificar los datos.
+  const compareRows = useMemo(() => {
+    const countAuthorized = (rows: Row[]) => sum(rows, r => norm(r.estado) === "AUTORIZADO");
+    const countDenied = (rows: Row[]) => sum(rows, r => ["DENEGADO", "DENEGADA"].includes(norm(r.estado)));
+    const treeTotal = (rows: Row[]) => rows.reduce((total, r) => total + (Number.isFinite(r.cantidad) ? Number(r.cantidad) : 0), 0);
+    return [
+      { name: "Solicitudes registradas", first: a.length, second: b.length },
+      { name: "Árboles informados", first: treeTotal(a), second: treeTotal(b) },
+      { name: "Autorizadas", first: countAuthorized(a), second: countAuthorized(b) },
+      { name: "Denegadas", first: countDenied(a), second: countDenied(b) },
+    ];
+  }, [a, b]);
+  const compareTypeRows = comparedTypes.map(r => ({ name: r.name, first: r.a, second: r.b }));
+  const compareDerivRows = comparedDeriv.map(r => ({ name: r.name, first: r.a, second: r.b }));
+  const hasTreeData = visible.some(r => r.cantidad !== null && Number.isFinite(r.cantidad));
+  // Los gráficos nuevos muestran VARIACIONES, no vuelven a dibujar las cantidades.
+  const getDelta = (first: number, second: number) =>
+    first > 0 ? (second - first) / first * 100 : null;
+
+  const changeLabel = (first: number, second: number) => {
+    const change = getDelta(first, second);
+    if (change === null) return second === 0 ? "0,0%" : "Sin base";
+    return `${change > 0 ? "+" : ""}${change.toFixed(1).replace(".", ",")}%`;
+  };
+
+  const changeTone = (first: number, second: number) => {
+    if (first === second) return "text-muted-foreground";
+    return second > first ? "text-[#008C70]" : "text-rose-600 dark:text-rose-400";
+  };
+
+  const changeSeries = [
+    ...compareTypeRows.map(row => ({ ...row, category: "Tipo solicitado" })),
+    ...compareDerivRows.map(row => ({ ...row, category: "Derivación final" })),
+  ];
+
+  // Comparación visual en cantidades reales. Las variaciones son secundarias.
+  // Cada par de barras comparte la escala para evitar interpretaciones engañosas.
+  const QuantityComparisonBars = ({ items }: { items: { name: string; first: number; second: number }[] }) => {
+    const max = Math.max(1, ...items.flatMap(item => [item.first, item.second]));
+    return <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-4 rounded-lg bg-muted/30 px-3 py-2 text-xs">
+        <span className="inline-flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm bg-[#0284c7]" />{yearA}</span>
+        <span className="inline-flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm bg-[#00A27F]" />{yearB}</span>
+        <span className="text-muted-foreground">Cantidades de solicitudes</span>
+      </div>
+      {items.map(item => <div key={item.name} className="rounded-lg border border-border/70 bg-muted/10 p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-xs font-semibold">{item.name}</strong>
+          <span title={`Variación de ${yearB} respecto de ${yearA}`} className={`rounded-full bg-muted/60 px-2 py-0.5 text-[11px] font-semibold tabular-nums ${changeTone(item.first, item.second)}`}>{changeLabel(item.first, item.second)}</span>
+        </div>
+        <div className="space-y-1.5">
+          {([{ year: yearA, value: item.first, color: '#0284c7' }, { year: yearB, value: item.second, color: '#00A27F' }]).map(bar =>
+            <div key={`${item.name}-${bar.year}`} className="grid grid-cols-[36px_minmax(0,1fr)_50px] items-center gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">{bar.year}</span>
+              <div className="h-3 overflow-hidden rounded-md bg-muted/60" title={`${bar.year}: ${fmt(bar.value)} solicitudes`}>
+                <div className="h-full rounded-md transition-[width] duration-200" style={{ width: `${100 * bar.value / max}%`, backgroundColor: bar.color }} />
+              </div>
+              <strong className="text-right text-xs font-bold tabular-nums">{fmt(bar.value)}</strong>
+            </div>
+          )}
+        </div>
+      </div>)}
+      <p className="text-[11px] text-muted-foreground">Los números indican solicitudes registradas. El porcentaje pequeño muestra cuánto cambió {yearB} respecto de {yearA}. Todas las barras de este gráfico usan la misma escala.</p>
+    </div>;
+  };
+
   return <div className="space-y-5">
     {limited && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">Hay {fmt(totalRows)} registros; se cargaron los primeros 10.000. Las estadísticas no representan el total.</div>}
     <div className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
@@ -290,48 +363,32 @@ export function InterventionStatistics({ records, totalRows, limited }: Props) {
         <label className="space-y-1"><span className="text-xs font-medium">Estado</span><select className={inputClass} value={estado} onChange={e => setEstado(e.target.value)}><option value="">Todos</option>{states.map(k => <option key={k} value={k}>{k}</option>)}</select></label>
       </div>
       {invalidRange && <p role="alert" className="mt-3 text-sm font-semibold text-amber-700">La fecha desde no puede ser posterior a la fecha hasta.</p>}
-      <p className="mt-3 text-xs text-muted-foreground">{fmt(visible.length)} solicitudes en el período y filtros seleccionados. Año histórico: usa `anio_original` solo cuando no hay una fecha válida.</p>
+      {singleYear && <div role="status" className="mt-3 rounded-lg border border-[#00A27F]/25 bg-[#00A27F]/5 px-3 py-2 text-sm text-foreground">
+        <strong>Vista de {yearA}.</strong> Elegiste el mismo año en ambos campos. Se muestra el resumen de ese año sin duplicar barras ni calcular variaciones. Para comparar, seleccioná dos años diferentes.
+      </div>}
+      <p className="mt-3 text-xs text-muted-foreground">{fmt(visible.length)} solicitudes en el período y filtros seleccionados. Para asignar el año se usa la fecha registrada; si falta, se utiliza el año original informado.</p>
     </div>
 
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard title="Solicitudes analizadas" value={fmt(visible.length)} detail="Cada expediente registrado cuenta como una solicitud" icon={ClipboardList}/>
-      <StatCard title="Autorizadas" value={fmt(authorized)} detail={`${percent(authorized, authorized + denied)} de las resueltas como autorizadas o denegadas`} icon={CheckCircle2}/>
-      <StatCard title="Denegadas" value={fmt(denied)} detail={`${fmt(visible.length - authorized - denied)} con otro estado o sin informar`} icon={Activity}/>
-      <StatCard title="Retiradas" value={fmt(taken)} detail={`${fmt(notTaken)} marcadas NO · ${fmt(visible.length - taken - notTaken)} sin SÍ/NO definido`} icon={Trees}/>
+      <StatCard title="Solicitudes analizadas" value={fmt(visible.length)} detail="Un expediente = una solicitud; puede involucrar más de un árbol" icon={ClipboardList}/>
+      <StatCard title="Autorizadas" value={fmt(authorized)} detail={`${percent(authorized, authorized + denied)} del total autorizado + denegado (no incluye otros estados)`} icon={CheckCircle2}/>
+      <StatCard title="Denegadas" value={fmt(denied)} detail={`${fmt(visible.length - authorized - denied)} solicitudes con otro estado o sin informar`} icon={Activity}/>
+      <StatCard title="Retiradas" value={fmt(taken)} detail={`${fmt(notTaken)} con NO · ${fmt(visible.length - taken - notTaken)} sin respuesta de retiro`} icon={Trees}/>
     </div>
 
-    <div className="grid gap-4 xl:grid-cols-2">
-      <Panel title="Intervenciones por tipo" subtitle="Seleccioná una categoría para filtrar todo el tablero.">
-        <VerticalBars data={typeStats} selected={tipo} onSelect={name => setTipo(tipo === name ? "" : name)}/>
-      </Panel>
-      <Panel title="Estado de las solicitudes" subtitle="Autorizadas, denegadas y otros estados registrados.">
-        <VerticalBars data={stateStats} selected={estado} onSelect={name => setEstado(estado === name ? "" : name)}/>
-      </Panel>
-      <Panel title="Derivación final" subtitle="Distribución de la derivación efectivamente registrada."><VerticalBars data={derivStats}/></Panel>
-      <Panel title="Especies más frecuentes" subtitle="Cantidad de solicitudes por especie, no cantidad de árboles."><VerticalBars data={speciesStats}/></Panel>
-    </div>
-
-    <Panel title="Evolución mensual de solicitudes" subtitle="Se contabilizan solo fechas reales registradas. Seleccioná una barra para ver su valor exacto.">
-      <Timeline key={`${yearA}-${yearB}-${scope}-${tipo}-${estado}-${from}-${to}`} counts={months} />
-    </Panel>
-
-    {scope === "comparacion" && <>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl border bg-card p-5"><p className="text-sm text-muted-foreground">Solicitudes {yearA}</p><p className="mt-2 text-3xl font-bold tabular-nums">{fmt(a.length)}</p><p className="mt-2 text-xs text-muted-foreground">Tasa de autorización sobre autorizadas + denegadas: {aRate}</p></div>
-        <div className="rounded-2xl border bg-card p-5"><p className="text-sm text-muted-foreground">Solicitudes {yearB}</p><p className="mt-2 text-3xl font-bold tabular-nums">{fmt(b.length)}</p><p className="mt-2 flex items-center gap-2 text-sm font-semibold">{b.length >= a.length ? <ArrowUpRight className="h-4 w-4 text-[#00A27F]" /> : <ArrowDownRight className="h-4 w-4 text-amber-600" />}{a.length ? `${((b.length - a.length) / a.length * 100).toFixed(1).replace(".", ",")}% frente a ${yearA}` : "Sin base para calcular variación"}</p><p className="mt-1 text-xs text-muted-foreground">Tasa de autorización: {bRate}</p></div>
-      </div>
+    {scope === "comparacion" && !singleYear && <>
       <div className="grid gap-4 xl:grid-cols-2">
-        <Panel title="Tipo solicitado: comparación entre años" subtitle="Recuento de solicitudes de cada tipo, año por año."><ComparisonVerticalBars rows={comparedTypes} yearA={yearA} yearB={yearB} onSelect={name => setTipo(tipo === name ? "" : name)} /></Panel>
-        <Panel title="Estado: comparación entre años" subtitle="Cantidad de solicitudes según su estado."><ComparisonVerticalBars rows={comparedStates} yearA={yearA} yearB={yearB} onSelect={name => setEstado(estado === name ? "" : name)}/></Panel>
-        <Panel title="Derivación: comparación entre años" subtitle="Destino real de la intervención en cada año."><ComparisonVerticalBars rows={comparedDeriv} yearA={yearA} yearB={yearB}/></Panel>
-        <Panel title="Porcentaje de autorizaciones por tipo" subtitle="Base: solicitudes autorizadas o denegadas de cada tipo (otros estados no incluidos).">
+        <Panel title="Estado: comparación entre años" subtitle="Azul: año inicial. Verde: año final. Muestra cuántas se autorizaron o denegaron cada año."><ComparisonVerticalBars rows={comparedStates} yearA={yearA} yearB={yearB} onSelect={name => setEstado(estado === name ? "" : name)}/></Panel>
+        <Panel title="Tipo solicitado: comparación entre años" subtitle="Para cada tipo, la barra azul es el año inicial y la verde el final. Las cifras indican solicitudes, no árboles."><ComparisonVerticalBars rows={comparedTypes} yearA={yearA} yearB={yearB} onSelect={name => setTipo(tipo === name ? "" : name)} /></Panel>
+        <Panel title="Derivación: comparación entre años" subtitle="Compara la intervención final registrada cada año, aunque no coincida con lo solicitado."><ComparisonVerticalBars rows={comparedDeriv} yearA={yearA} yearB={yearB}/></Panel>
+        <Panel title="Porcentaje de autorizaciones por tipo" subtitle="De cada 100 solicitudes resueltas como autorizadas o denegadas, cuántas fueron autorizadas. Se calcula por tipo y por año.">
           <div className="max-h-[450px] space-y-4 overflow-y-auto pr-1">{comparedTypes.map(({ name }) => {
             const aa = a.filter(r => label(r.tipo) === name), bb = b.filter(r => label(r.tipo) === name);
             const eligibleA = aa.filter(r => ["AUTORIZADO", "DENEGADO", "DENEGADA"].includes(norm(r.estado)));
             const eligibleB = bb.filter(r => ["AUTORIZADO", "DENEGADO", "DENEGADA"].includes(norm(r.estado)));
             return <div key={name}><p className="mb-2 text-sm font-semibold">{name}</p><div className="grid grid-cols-2 gap-3">{[[yearA, eligibleA, "#0284c7"],[yearB, eligibleB, "#00A27F"]].map(([year, rows, color]) => {
               const list = rows as Row[], value = sum(list, r => norm(r.estado) === "AUTORIZADO"), pct = list.length ? value / list.length * 100 : 0;
-              return <div key={year as string} title={`${year}: ${value} autorizadas de ${list.length} resueltas`}><div className="mb-1 flex justify-between gap-2 text-xs"><span>{year as string}</span><strong>{percent(value, list.length)}</strong></div><div className="h-3 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full" style={{backgroundColor: color as string, width: `${pct}%`}} /></div></div>;
+              return <div key={`${year}-${color}`} title={`${year}: ${value} autorizadas de ${list.length} resueltas`}><div className="mb-1 flex justify-between gap-2 text-xs"><span>{year as string}</span><strong>{percent(value, list.length)}</strong></div><div className="h-3 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full" style={{backgroundColor: color as string, width: `${pct}%`}} /></div></div>;
             })}</div></div>;
           })}</div>
         </Panel>
@@ -339,13 +396,103 @@ export function InterventionStatistics({ records, totalRows, limited }: Props) {
     </>}
 
     <div className="grid gap-4 xl:grid-cols-2">
-      <Panel title="Cruce: tipo solicitado y estado" subtitle="Tabla dinámica calculada directamente de los registros del período.">
+      <Panel title="Cruce: tipo solicitado y estado" subtitle="Leé cada fila de izquierda a derecha: para un tipo pedido, cuántas fueron autorizadas, denegadas o quedaron con otro estado.">
         <div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-xs sm:text-sm"><thead><tr className="border-b text-muted-foreground"><th className="py-3 pr-3">Tipo</th><th className="px-2 text-right">Autorizado</th><th className="px-2 text-right">Denegado</th><th className="px-2 text-right">Otro</th><th className="pl-2 text-right">Total</th></tr></thead><tbody>{matrix.map(r => <tr key={r.name} className="border-b last:border-0"><th className="py-3 pr-3 font-medium">{r.name}</th><td className="px-2 text-right tabular-nums">{fmt(r.yes)}</td><td className="px-2 text-right tabular-nums">{fmt(r.no)}</td><td className="px-2 text-right tabular-nums">{fmt(r.other)}</td><td className="pl-2 text-right font-semibold tabular-nums">{fmt(r.total)}</td></tr>)}</tbody></table></div>
       </Panel>
-      <Panel title="Cruce: tipo solicitado y derivación" subtitle="Permite identificar cuántas solicitudes terminaron derivadas a un servicio diferente.">
+      <Panel title="Cruce: tipo solicitado y derivación" subtitle="Las filas son lo que pidió el vecino y las columnas lo que finalmente se indicó. Cada casillero cuenta solicitudes.">
         <div className="overflow-x-auto"><table className="w-full min-w-[460px] text-left text-xs sm:text-sm"><thead><tr className="border-b text-muted-foreground"><th className="py-3 pr-3">Tipo solicitado</th>{derivMatrix.derivs.map(d => <th key={d} className="px-2 text-right">{d}</th>)}</tr></thead><tbody>{derivMatrix.types.map(r => <tr key={r.name} className="border-b last:border-0"><th className="py-3 pr-3 font-medium">{r.name}</th>{r.counts.map((n, i) => <td key={i} className="px-2 text-right tabular-nums">{fmt(n)}</td>)}</tr>)}</tbody></table></div>
       </Panel>
     </div>
+    {/* Separación explícita: estos gráficos son totales agrupados, NO comparaciones anuales. */}
+    <div className="rounded-2xl border border-[#00A27F]/25 bg-[#00A27F]/5 px-4 py-4 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
+          <Layers3 className="h-5 w-5 text-[#00A27F]" />
+          Estadísticas generales — {scope === "historico"
+            ? "histórico completo"
+            : singleYear
+              ? `total del año ${yearA}`
+              : `total combinado de ${yearA} y ${yearB}`}
+        </h2>
+        <span className="rounded-full border border-[#00A27F]/25 bg-card px-3 py-1 text-xs font-semibold text-[#008C70]">
+          {fmt(visible.length)} solicitudes
+        </span>
+      </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        {scope === "historico"
+          ? "Estos gráficos muestran las solicitudes de todos los años disponibles, sumadas y agrupadas por categoría; no comparan un año contra otro. Se respetan los filtros aplicados."
+          : singleYear
+            ? `Estos gráficos muestran los totales de ${yearA}, agrupados por categoría. No son una comparación entre años; se respetan los filtros aplicados.`
+            : `Estos gráficos suman las solicitudes de ${yearA} y ${yearB} y muestran el total agrupado por categoría. No comparan los años por separado; se respetan los filtros aplicados.`}
+      </p>
+    </div>
+
+    <div className="grid gap-4 xl:grid-cols-2">
+      <Panel title="Intervenciones por tipo" subtitle="Qué se pidió: cada barra representa una solicitud de extracción, poda aérea o poda de raíces. Tocá una barra para filtrar todo el tablero.">
+        <VerticalBars data={typeStats} selected={tipo} onSelect={name => setTipo(tipo === name ? "" : name)}/>
+      </Panel>
+      <Panel title="Estado de las solicitudes" subtitle="Qué decidió el área: cantidad de solicitudes autorizadas, denegadas o sin estado informado. Tocá una barra para filtrar.">
+        <VerticalBars data={stateStats} selected={estado} onSelect={name => setEstado(estado === name ? "" : name)}/>
+      </Panel>
+      <Panel title="Derivación final" subtitle="Qué intervención se indicó finalmente. Puede ser distinta de la que pidió el vecino; cuenta solicitudes, no árboles."><VerticalBars data={derivStats}/></Panel>
+      <Panel title="Especies más frecuentes" subtitle="Cuántas solicitudes mencionan cada especie. No es el total de ejemplares de esa especie."><VerticalBars data={speciesStats}/></Panel>
+    </div>
+
+    {scope === "comparacion" && <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5" aria-labelledby="resumen-comparativo-title">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="resumen-comparativo-title" className="flex items-center gap-2 text-base font-bold sm:text-lg"><GitCompareArrows className="h-5 w-5 text-[#00A27F]"/> {singleYear ? `Radiografía de ${yearA}` : `Qué cambió entre ${yearA} y ${yearB}`}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{singleYear ? "Indicadores del año seleccionado. Para ver cambios, elegí años distintos." : "Compará directamente las cantidades de cada año. El porcentaje queda como dato complementario."}</p>
+        </div>
+        <span className="rounded-full border border-[#00A27F]/25 bg-[#00A27F]/5 px-3 py-1 text-xs font-semibold text-[#008C70]">{singleYear ? "Un solo año" : "Evolución anual"}</span>
+      </div>
+      {singleYear ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {compareRows.map(row => <div key={row.name} className="rounded-xl border bg-muted/15 p-4">
+            <p className="text-xs font-medium text-muted-foreground">{row.name}</p>
+            <p className="mt-2 text-2xl font-bold tabular-nums">{fmt(row.first)}</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">Registrado en {yearA}</p>
+          </div>)}
+        </div>
+      ) : <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {compareRows.map(row => <div key={row.name} className="rounded-xl border bg-muted/15 p-4">
+            <p className="text-xs font-medium text-muted-foreground">{row.name}</p>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <strong className={`text-2xl font-extrabold tabular-nums ${changeTone(row.first, row.second)}`}>{changeLabel(row.first, row.second)}</strong>
+              <span className="text-[11px] text-muted-foreground">{yearA} → {yearB}</span>
+            </div>
+            <p className="mt-1 text-[11px] text-muted-foreground">{fmt(row.first)} → {fmt(row.second)}</p>
+          </div>)}
+        </div>
+        <div className="grid gap-4 xl:grid-cols-2">
+          <div className="min-w-0 rounded-xl border p-4">
+            <h3 className="mb-1 text-sm font-bold">Cambio en lo que solicitaron</h3>
+            <p className="mb-4 text-xs text-muted-foreground">Cantidad de solicitudes por tipo y año; variación porcentual en pequeño.</p>
+            <QuantityComparisonBars items={changeSeries.filter(item => item.category === "Tipo solicitado")} />
+          </div>
+          <div className="min-w-0 rounded-xl border p-4">
+            <h3 className="mb-1 text-sm font-bold">Cambio en la derivación final</h3>
+            <p className="mb-4 text-xs text-muted-foreground">Cantidad de solicitudes según la derivación final registrada en cada año.</p>
+            <QuantityComparisonBars items={changeSeries.filter(item => item.category === "Derivación final")} />
+          </div>
+        </div>
+      </>}
+      {!hasTreeData && <p className="mt-3 text-xs text-amber-700">No hay cantidades de árboles informadas en los registros filtrados.</p>}
+      <p className="mt-3 text-[11px] text-muted-foreground">Los porcentajes se calculan sobre los mismos registros y filtros que los demás gráficos. Un aumento no significa necesariamente una mejora: indica que hubo más casos de esa categoría.</p>
+    </section>}
+
+    <Panel title="Evolución mensual de solicitudes" subtitle="Cuántas solicitudes ingresaron en cada mes, según su fecha registrada. Cada barra es un mes; tocala para ver la cantidad.">
+      <Timeline key={`${yearA}-${yearB}-${scope}-${tipo}-${estado}-${from}-${to}`} counts={months} />
+    </Panel>
+
+    {scope === "comparacion" && !singleYear && <>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-2xl border bg-card p-5"><p className="text-sm text-muted-foreground">Solicitudes {yearA}</p><p className="mt-2 text-3xl font-bold tabular-nums">{fmt(a.length)}</p><p className="mt-2 text-xs text-muted-foreground">Tasa de autorización sobre autorizadas + denegadas: {aRate}</p></div>
+        <div className="rounded-2xl border bg-card p-5"><p className="text-sm text-muted-foreground">Solicitudes {yearB}</p><p className="mt-2 text-3xl font-bold tabular-nums">{fmt(b.length)}</p><p className="mt-2 flex items-center gap-2 text-sm font-semibold">{b.length >= a.length ? <ArrowUpRight className="h-4 w-4 text-[#00A27F]" /> : <ArrowDownRight className="h-4 w-4 text-amber-600" />}{a.length ? `${((b.length - a.length) / a.length * 100).toFixed(1).replace(".", ",")}% frente a ${yearA}` : "Sin base para calcular variación"}</p><p className="mt-1 text-xs text-muted-foreground">Tasa de autorización: {bRate}</p></div>
+      </div>
+    </>}
+
     <div className="flex items-start gap-2 rounded-xl border bg-muted/30 p-4 text-xs text-muted-foreground"><BarChart3 className="h-4 w-4 shrink-0 text-[#00A27F]" />Los datos provienen de Supabase y se calculan al abrir la página. «Cantidad de solicitudes» no equivale a «cantidad de árboles». Los porcentajes de autorización excluyen estados distintos de autorizado/denegado. Las fechas históricas no normalizadas no se ubican en el gráfico mensual.</div>
   </div>;
 }

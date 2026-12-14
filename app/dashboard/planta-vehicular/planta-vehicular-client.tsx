@@ -277,6 +277,14 @@ type AlltrackLocationResponse = {
 
 
 const ALL_VALUE = "Todos";
+// Vista inicial: no mezclar unidades fuera de servicio con la flota utilizable.
+// Se guarda como valor de filtro, sin modificar ningún estado de la base de datos.
+const DEFAULT_OPERATIONAL_VIEW = "Vista operativa";
+const OPERATIONAL_VIEW_STATUSES = new Set([
+  "Funcionando",
+  "En funcionamiento con arreglos pendientes",
+  "En reparación",
+]);
 
 const IMAGE_SIGNED_URL_EXPIRES_IN =
   60 * 60 * 24; // 24 horas
@@ -288,7 +296,7 @@ const IMAGE_URL_CACHE_KEY =
   "planta-vehicular-signed-image-urls-v1";
 
 const FILTERS_STORAGE_KEY =
-  "planta-vehicular-filters-v1";
+  "planta-vehicular-filters-v4";
 
 type VehicleSortOption =
   | "code_asc"
@@ -300,7 +308,7 @@ type VehicleSortOption =
   | "year_asc";
 
 const DEFAULT_SORT: VehicleSortOption =
-  "code_asc";
+  "year_desc";
 
 const isVehicleSortOption = (
   value: unknown,
@@ -954,7 +962,7 @@ export function PlantaVehicularClient({
     useState(ALL_VALUE);
 
   const [statusFilter, setStatusFilter] =
-    useState(ALL_VALUE);
+    useState(DEFAULT_OPERATIONAL_VIEW);
 
   const [
     departmentFilter,
@@ -1015,7 +1023,7 @@ export function PlantaVehicularClient({
     let nextFilters: VehicleFiltersState = {
       code: ALL_VALUE,
       plate: ALL_VALUE,
-      status: ALL_VALUE,
+      status: DEFAULT_OPERATIONAL_VIEW,
       department: ALL_VALUE,
       type: ALL_VALUE,
       active: "Activos",
@@ -1032,7 +1040,7 @@ export function PlantaVehicularClient({
           ALL_VALUE,
         status:
           params.get("estado") ||
-          ALL_VALUE,
+          DEFAULT_OPERATIONAL_VIEW,
         department:
           params.get("direccion") ||
           ALL_VALUE,
@@ -1072,7 +1080,7 @@ export function PlantaVehicularClient({
               ALL_VALUE,
             status:
               parsed.status ||
-              ALL_VALUE,
+              DEFAULT_OPERATIONAL_VIEW,
             department:
               parsed.department ||
               ALL_VALUE,
@@ -1597,6 +1605,10 @@ export function PlantaVehicularClient({
               );
 
           const matchesStatus =
+            (statusFilter ===
+              DEFAULT_OPERATIONAL_VIEW &&
+              vehicle.active &&
+              OPERATIONAL_VIEW_STATUSES.has(vehicleStatus)) ||
             statusFilter ===
               ALL_VALUE ||
             normalizeText(
@@ -1893,7 +1905,7 @@ export function PlantaVehicularClient({
   const clearFilters = () => {
     setCodeFilter(ALL_VALUE);
     setPlateFilter(ALL_VALUE);
-    setStatusFilter(ALL_VALUE);
+    setStatusFilter(DEFAULT_OPERATIONAL_VIEW);
     setDepartmentFilter(ALL_VALUE);
     setTypeFilter(ALL_VALUE);
     setActiveFilter("Activos");
@@ -1913,7 +1925,7 @@ export function PlantaVehicularClient({
   const hasFilters =
     codeFilter !== ALL_VALUE ||
     plateFilter !== ALL_VALUE ||
-    statusFilter !== ALL_VALUE ||
+    statusFilter !== DEFAULT_OPERATIONAL_VIEW ||
     departmentFilter !== ALL_VALUE ||
     typeFilter !== ALL_VALUE ||
     activeFilter !== "Activos" ||
@@ -1936,7 +1948,7 @@ export function PlantaVehicularClient({
 
     if (statusFilter !== ALL_VALUE) {
       filters.push(
-        `Estado: ${statusFilter}`,
+        `Estado: ${statusFilter === DEFAULT_OPERATIONAL_VIEW ? "Funcionando / Arreglos pendientes / En reparación" : statusFilter}`,
       );
     }
 
@@ -2722,6 +2734,9 @@ export function PlantaVehicularClient({
                 </SelectTrigger>
 
                 <SelectContent>
+                  <SelectItem value={DEFAULT_OPERATIONAL_VIEW}>
+                    Vista operativa
+                  </SelectItem>
                   <SelectItem value={ALL_VALUE}>
                     Todos los estados
                   </SelectItem>
@@ -2808,7 +2823,16 @@ export function PlantaVehicularClient({
 
               <Select
                 value={activeFilter}
-                onValueChange={setActiveFilter}
+                onValueChange={(nextValue) => {
+                  setActiveFilter(nextValue);
+                  // Las unidades dadas de baja quedan fuera de la vista operativa.
+                  // Al elegirlas, habilitamos su visualización sin otros cambios.
+                  if (nextValue === "Dados de baja") {
+                    setStatusFilter(ALL_VALUE);
+                  } else if (nextValue === "Activos") {
+                    setStatusFilter(DEFAULT_OPERATIONAL_VIEW);
+                  }
+                }}
               >
                 <SelectTrigger className="w-full min-w-0">
                   <SelectValue />
@@ -3307,13 +3331,13 @@ function VehicleCard({
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/10 via-transparent to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
           </>
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground transition-transform duration-300 group-hover:scale-105">
-            <Car className="h-10 w-10" />
-
-            <span className="text-[11px]">
-              Sin imagen
-            </span>
-          </div>
+          <img
+            src="/planta-vehicular-foto-pendiente.png"
+            alt="Fotografía pendiente de carga - Municipalidad de General Pico"
+            loading={priority ? "eager" : "lazy"}
+            decoding="async"
+            className="pointer-events-none h-full w-full select-none object-contain bg-[#f2faf6]"
+          />
         )}
       </div>
 
