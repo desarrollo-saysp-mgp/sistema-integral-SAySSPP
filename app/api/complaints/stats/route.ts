@@ -134,45 +134,209 @@ const getRelatedName = (
 
 
 
-// Devuelve la fecha de resolución según el formulario.
-// Arbolado también guarda esta fecha dentro de extra_data.
+// Usa la fecha principal de la base como fuente de verdad para las estadísticas.
+// extra_data.resolution_date puede conservar valores históricos anteriores a
+// correcciones manuales de resolution_date; no debe sobrescribirlos aquí.
 const getComplaintResolutionDate = (complaint: ComplaintRow): string | null => {
-  const extra = complaint.extra_data;
-
-  if (extra && typeof extra === "object" && !Array.isArray(extra)) {
-    const extraResolutionDate = extra.resolution_date;
-
-    if (
-      typeof extraResolutionDate === "string" &&
-      extraResolutionDate.trim()
-    ) {
-      return extraResolutionDate.trim();
-    }
-  }
-
-  return complaint.resolution_date ?? null;
+  const value = complaint.resolution_date;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 };
 
-// Calcula días calendario entre el alta y la resolución.
-// Se excluyen fechas inválidas, futuras o anteriores al alta.
+// Calcula días calendario entre el ingreso y la resolución registrada.
+// Solo incluye reclamos Resueltos con fechas reales válidas y no futuras.
+// Se utiliza UTC para evitar diferencias de días por huso horario o DST.
 const getResolutionDays = (complaint: ComplaintRow): number | null => {
   if (normalizeText(complaint.status) !== "resuelto") return null;
 
-  const resolutionDate = getComplaintResolutionDate(complaint);
-  if (!complaint.complaint_date || !resolutionDate) return null;
-
-  const start = new Date(`${complaint.complaint_date.slice(0, 10)}T00:00:00`);
-  const end = new Date(`${resolutionDate.slice(0, 10)}T00:00:00`);
+  const intakeDate = getDateKey(complaint.complaint_date);
+  const resolutionDate = getDateKey(getComplaintResolutionDate(complaint));
+  const today = getTodayDateKey();
 
   if (
-    Number.isNaN(start.getTime()) ||
-    Number.isNaN(end.getTime()) ||
-    end.getTime() < start.getTime()
+    !intakeDate ||
+    !resolutionDate ||
+    intakeDate > today ||
+    resolutionDate < intakeDate ||
+    resolutionDate > today
   ) {
     return null;
   }
 
-  return Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  const toUtcMs = (dateKey: string): number => {
+    const [year, month, day] = dateKey.split("-").map(Number);
+    return Date.UTC(year, month - 1, day);
+  };
+
+  return Math.round((toUtcMs(resolutionDate) - toUtcMs(intakeDate)) / 86400000);
+};
+
+
+type ComplaintTrendPoint = {
+  date: string;
+  received: number;
+  resolved: number;
+  pending: number;
+};
+
+type ServiceComplaintTrendPoint = {
+  date: string;
+  service: string;
+  count: number;
+};
+
+type ComplaintTrendMeta = {
+  futureIntakeCount: number;
+  invalidIntakeCount: number;
+  futureResolutionCount: number;
+  invalidResolutionCount: number;
+  pendingWithoutValidIntakeCount: number;
+};
+
+// Normaliza fechas a YYYY-MM-DD y descarta valores imposibles.
+const getDateKey = (value?: string | null): string | null => {
+  if (!value) return null;
+
+  const dateKey = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return dateKey;
+};
+
+const addUtcDay = (dateKey: string): string => {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + 1));
+
+  return [
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, "0"),
+    String(date.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+};
+
+// La serie usa el mismo conjunto de reclamos que las estadísticas y filtros.
+// "pending" cuenta los reclamos que hoy siguen En proceso, agrupados por su
+// fecha de ingreso. No es un saldo histórico acumulado.
+const getTodayDateKey = (): string => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
+  const month = parts.find((part) => part.type === "month")?.value ?? "00";
+  const day = parts.find((part) => part.type === "day")?.value ?? "00";
+
+  return `${year}-${month}-${day}`;
+};
+
+// Construye la evolución con fechas reales y excluye fechas futuras o inválidas.
+// Los reclamos actuales En proceso se agrupan por fecha de ingreso, pero se
+// informan como pendientes actuales (no como saldo histórico de cada período).
+const getComplaintTrend = (
+  complaints: ComplaintRow[],
+): { points: ComplaintTrendPoint[]; meta: ComplaintTrendMeta } => {
+  const today = getTodayDateKey();
+  const receivedByDate = new Map<string, number>();
+  const resolvedByDate = new Map<string, number>();
+  const pendingByIntakeDate = new Map<string, number>();
+
+  const meta: ComplaintTrendMeta = {
+    futureIntakeCount: 0,
+    invalidIntakeCount: 0,
+    futureResolutionCount: 0,
+    invalidResolutionCount: 0,
+    pendingWithoutValidIntakeCount: 0,
+  };
+
+  let firstDate = "";
+  let lastDate = "";
+
+  const increment = (map: Map<string, number>, date: string) => {
+    map.set(date, (map.get(date) ?? 0) + 1);
+  };
+
+  const includeDate = (date: string) => {
+    if (!firstDate || date < firstDate) firstDate = date;
+    if (!lastDate || date > lastDate) lastDate = date;
+  };
+
+  complaints.forEach((complaint) => {
+    const status = normalizeText(complaint.status);
+    const intakeDate = getDateKey(complaint.complaint_date);
+
+    if (!intakeDate) {
+      meta.invalidIntakeCount += 1;
+      if (status === "en proceso") {
+        meta.pendingWithoutValidIntakeCount += 1;
+      }
+      return;
+    }
+
+    if (intakeDate > today) {
+      meta.futureIntakeCount += 1;
+      if (status === "en proceso") {
+        meta.pendingWithoutValidIntakeCount += 1;
+      }
+      return;
+    }
+
+    increment(receivedByDate, intakeDate);
+    includeDate(intakeDate);
+
+    if (status === "en proceso") {
+      increment(pendingByIntakeDate, intakeDate);
+    }
+
+    if (status !== "resuelto") return;
+
+    const resolutionDate = getDateKey(getComplaintResolutionDate(complaint));
+
+    if (!resolutionDate || resolutionDate < intakeDate) {
+      meta.invalidResolutionCount += 1;
+      return;
+    }
+
+    if (resolutionDate > today) {
+      meta.futureResolutionCount += 1;
+      return;
+    }
+
+    increment(resolvedByDate, resolutionDate);
+    includeDate(resolutionDate);
+  });
+
+  if (!firstDate || !lastDate) {
+    return { points: [], meta };
+  }
+
+  const points: ComplaintTrendPoint[] = [];
+  let currentDate = firstDate;
+
+  while (currentDate <= lastDate) {
+    points.push({
+      date: currentDate,
+      received: receivedByDate.get(currentDate) ?? 0,
+      resolved: resolvedByDate.get(currentDate) ?? 0,
+      pending: pendingByIntakeDate.get(currentDate) ?? 0,
+    });
+
+    currentDate = addUtcDay(currentDate);
+  }
+
+  return { points, meta };
 };
 
 type ResolutionTimeStat = {
@@ -308,6 +472,38 @@ const getComplaintServiceName = (complaint: ComplaintRow) => {
 
   return serviceName;
 
+};
+
+
+// Serie temporal de ingresos por servicio.
+// Solo utiliza fechas de alta válidas y no futuras. La consulta ya llega
+// filtrada por permisos, dirección, servicio, estado, zona y rango de fechas.
+const getServiceComplaintTrend = (
+  complaints: ComplaintRow[],
+): ServiceComplaintTrendPoint[] => {
+  const today = getTodayDateKey();
+  const counts = new Map<string, ServiceComplaintTrendPoint>();
+
+  complaints.forEach((complaint) => {
+    const date = getDateKey(complaint.complaint_date);
+    if (!date || date > today) return;
+
+    const service = normalizeValue(getComplaintServiceName(complaint));
+    const key = `${date}::${service}`;
+    const current = counts.get(key);
+
+    if (current) {
+      current.count += 1;
+    } else {
+      counts.set(key, { date, service, count: 1 });
+    }
+  });
+
+  return Array.from(counts.values()).sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.service.localeCompare(b.service, "es"),
+  );
 };
 
 
@@ -1081,6 +1277,24 @@ export async function GET(request: NextRequest) {
 
 
 
+    const trendResult = detailGroup
+      ? {
+          points: [] as ComplaintTrendPoint[],
+          meta: {
+            futureIntakeCount: 0,
+            invalidIntakeCount: 0,
+            futureResolutionCount: 0,
+            invalidResolutionCount: 0,
+            pendingWithoutValidIntakeCount: 0,
+          } satisfies ComplaintTrendMeta,
+        }
+      : getComplaintTrend(filteredComplaints);
+
+    const trend = trendResult.points;
+    const serviceTrend = detailGroup
+      ? []
+      : getServiceComplaintTrend(filteredComplaints);
+
     const resolvedCount = filteredComplaints.filter(
 
       (complaint) =>
@@ -1489,6 +1703,12 @@ export async function GET(request: NextRequest) {
         oldestInProgress,
 
         resolutionTimes,
+
+        trend,
+
+        trendMeta: trendResult.meta,
+
+        serviceTrend,
 
         detail: {
 

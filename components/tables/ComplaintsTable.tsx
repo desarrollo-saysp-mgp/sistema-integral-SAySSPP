@@ -248,7 +248,11 @@ const getComplaintDisplayData = (
 
   const sinceWhenLabel = complaint.since_when ?? extraLevel ?? "-";
 
-  const detailLabel = complaint.details ?? extraObservations ?? "-";
+  // Observaciones del reclamo, no seguimiento de Servicios Públicos.
+  const detailLabel =
+    typeof complaint.details === "string" && complaint.details.trim()
+      ? complaint.details.trim()
+      : extraObservations || "-";
 
   const resolutionDetailLabel =
     typeof complaint.resolution_detail === "string" &&
@@ -489,22 +493,6 @@ export function ComplaintsTable({
   }, [selectedComplaints, sortedComplaints]);
 
   const hasSelectedComplaints = selectedComplaints.length > 0;
-
-  const showServiciosPublicosTrackingColumns = useMemo(
-    () =>
-      sortedComplaints.some((complaint) =>
-        isServiciosPublicosComplaint(complaint),
-      ),
-    [sortedComplaints],
-  );
-
-  const pdfIncludesServiciosPublicosTracking = useMemo(
-    () =>
-      exportComplaints.some((complaint) =>
-        isServiciosPublicosComplaint(complaint),
-      ),
-    [exportComplaints],
-  );
 
   const allVisibleSelected =
     paginatedComplaints.length > 0 &&
@@ -1271,9 +1259,6 @@ export function ComplaintsTable({
           "Observación",
           "Fecha resolución",
           "Detalle resolución",
-          ...(pdfIncludesServiciosPublicosTracking
-            ? ["Obs. Serv. Públicos"]
-            : []),
           "Estado",
         ],
       ];
@@ -1287,7 +1272,6 @@ export function ComplaintsTable({
         );
 
         const currentStatus = getComplaintStatus(item);
-        const spTrackingData = getSPTrackingData(item);
         const isResolved = currentStatus === "Resuelto";
         const resolutionDateForPdf = isResolved
           ? display.resolutionDateLabel
@@ -1333,13 +1317,6 @@ export function ComplaintsTable({
           display.detailLabel,
           resolutionDateForPdf,
           isResolved ? display.resolutionDetailLabel : "-",
-          ...(pdfIncludesServiciosPublicosTracking
-            ? [
-              isServiciosPublicosComplaint(item)
-                ? spTrackingData.observations || "-"
-                : "-",
-            ]
-            : []),
           currentStatus,
         ];
       });
@@ -1402,40 +1379,25 @@ export function ComplaintsTable({
               7: { cellWidth: 22 },
               8: { cellWidth: 22 },
             }
-            : pdfIncludesServiciosPublicosTracking
-              ? {
-                0: { cellWidth: 10 },
-                1: { cellWidth: 17 },
-                2: { cellWidth: 24 },
-                3: { cellWidth: 36 },
-                4: { cellWidth: 24 },
-                5: { cellWidth: 26 },
-                6: { cellWidth: 36 },
-                7: { cellWidth: 20 },
-                8: { cellWidth: 30 },
-                9: { cellWidth: 34 },
-                10: { cellWidth: 20 },
-              }
-              : {
+            : {
+                // 277 mm en total: 10 mm de margen a cada lado del A4 horizontal.
                 0: { cellWidth: 11 },
                 1: { cellWidth: 18 },
-                2: { cellWidth: 28 },
-                3: { cellWidth: 42 },
-                4: { cellWidth: 27 },
-                5: { cellWidth: 30 },
+                2: { cellWidth: 26 },
+                3: { cellWidth: 39 },
+                4: { cellWidth: 25 },
+                5: { cellWidth: 28 },
                 6: { cellWidth: 48 },
-                7: { cellWidth: 22 },
+                7: { cellWidth: 21 },
                 8: { cellWidth: 42 },
-                9: { cellWidth: 20 },
+                9: { cellWidth: 19 },
               },
         didParseCell: (data: CellHookData) => {
           const statusColumnIndex = isArboladoUser
             ? 10
             : isZyVUser
               ? 8
-              : pdfIncludesServiciosPublicosTracking
-                ? 10
-                : 9;
+              : 9;
 
           if (
             data.section === "body" &&
@@ -1652,7 +1614,6 @@ export function ComplaintsTable({
                 resolutionDateOverride,
               );
 
-              const spTrackingData = getSPTrackingData(complaint);
 
               const hasResolutionDate = display.resolutionDateLabel !== "-";
               const isUpdatingResolution =
@@ -1791,67 +1752,26 @@ export function ComplaintsTable({
                           <span className="font-semibold">Servicio: </span>
                           <span>{display.serviceLabel}</span>
                         </div>
-
                         <div>
                           <span className="font-semibold">Causa: </span>
                           <span>{display.causeLabel}</span>
                         </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          {!isServiciosPublicosUser && (
-                            <div>
-                              <span className="font-semibold">Zona: </span>
-                              <span>{display.zoneLabel}</span>
-                            </div>
-                          )}
-
-                          <div>
-                            <span className="font-semibold">Desde: </span>
-                            <span>{display.sinceWhenLabel}</span>
-                          </div>
-                        </div>
-
                         <div>
-                          <span className="font-semibold">
-                            Fecha resolución:{" "}
-                          </span>
+                          <span className="font-semibold">Desde cuándo: </span>
+                          <span>{display.sinceWhenLabel}</span>
+                        </div>
+                        <div>
+                          <span className="font-semibold">Observaciones: </span>
+                          <span className="whitespace-pre-wrap break-words">{display.detailLabel}</span>
+                        </div>
+                        <div>
+                          <span className="font-semibold">Fecha resolución: </span>
                           <span>{display.resolutionDateLabel}</span>
                         </div>
-
-                        {complaintStatus === "Resuelto" && (
-                          <div>
-                            <span className="font-semibold">Detalle resolución: </span>
-                            <span>{display.resolutionDetailLabel}</span>
-                          </div>
-                        )}
-
-                        {isServiciosPublicosComplaint(complaint) && (
-                          <>
-                            <div>
-                              <span className="font-semibold">
-                                Visto Serv. Públicos:{" "}
-                              </span>
-                              <span>{spTrackingData.seen ? "Sí" : "-"}</span>
-                            </div>
-
-                            <div>
-                              <span className="font-semibold">
-                                Observación Serv. Públicos:{" "}
-                              </span>
-                              <span>{spTrackingData.observations || "-"}</span>
-                            </div>
-                          </>
-                        )}
-
-                        {!isServiciosPublicosUser && (
-                          <div>
-                            <span className="font-semibold">Cargado por: </span>
-                            <span>
-                              {complaint.loaded_by_user?.full_name ??
-                                "Usuario no disponible"}
-                            </span>
-                          </div>
-                        )}
+                        <div>
+                          <span className="font-semibold">Cargado por: </span>
+                          <span>{complaint.loaded_by_user?.full_name ?? "Usuario no disponible"}</span>
+                        </div>
                       </>
                     )}
                   </div>
@@ -2012,23 +1932,11 @@ export function ComplaintsTable({
                       <TableHead className="px-3 text-sm">Nombre</TableHead>
                       <TableHead className="px-3 text-sm">Servicio</TableHead>
                       <TableHead className="px-3 text-sm">Causa</TableHead>
-                      {isServiciosPublicosUser ? (
-                        <TableHead className="px-3 text-sm">Dirección</TableHead>
-                      ) : (
-                        <TableHead className="px-3 text-sm">Zona</TableHead>
-                      )}
                       <TableHead className="px-3 text-sm">Desde Cuándo</TableHead>
-                      {showServiciosPublicosTrackingColumns && (
-                        <TableHead className="px-3 text-sm">Visto</TableHead>
-                      )}
-                      <TableHead className="px-3 text-sm">Fecha resolución</TableHead>
-                      {showServiciosPublicosTrackingColumns && (
-                        <TableHead className="px-3 text-sm">Observación Serv. Públicos</TableHead>
-                      )}
+                      <TableHead className="min-w-[200px] px-3 text-sm">Observaciones</TableHead>
+                      <TableHead className="whitespace-nowrap px-3 text-sm">Fecha resolución</TableHead>
                       <TableHead className="px-3 text-sm">Estado</TableHead>
-                      {!isServiciosPublicosUser && (
-                        <TableHead className="px-3 text-sm">Cargado por</TableHead>
-                      )}
+                      <TableHead className="px-3 text-sm">Cargado por</TableHead>
                       <TableHead className="w-[150px] px-2 text-center text-sm">Acciones</TableHead>
                     </>
                   )}
@@ -2043,8 +1951,7 @@ export function ComplaintsTable({
                     complaint.id,
                   );
                   const complaintStatus = getComplaintStatus(complaint);
-                  const spTrackingData = getSPTrackingData(complaint);
-
+    
                   const resolutionDateOverride =
                     Object.prototype.hasOwnProperty.call(
                       resolutionDateOverrides,
@@ -2262,44 +2169,35 @@ export function ComplaintsTable({
                           <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
                             {complaint.complainant_name ?? "-"}
                           </TableCell>
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{display.serviceLabel}</TableCell>
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{display.causeLabel}</TableCell>
-                          {isServiciosPublicosUser ? (
-                            <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
-                              {display.addressLabel}
-                            </TableCell>
-                          ) : (
-                            <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{display.zoneLabel}</TableCell>
-                          )}
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{display.sinceWhenLabel}</TableCell>
-                          {showServiciosPublicosTrackingColumns && (
-                            <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
-                              {isServiciosPublicosComplaint(complaint) &&
-                                spTrackingData.seen ? (
-                                <Badge className="border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-50">
-                                  Visto
-                                </Badge>
-                              ) : (
-                                <span className="text-muted-foreground">-</span>
-                              )}
-                            </TableCell>
-                          )}
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{display.resolutionDateLabel}</TableCell>
-                          {showServiciosPublicosTrackingColumns && (
-                            <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
-                              {isServiciosPublicosComplaint(complaint)
-                                ? spTrackingData.observations || "-"
-                                : "-"}
-                            </TableCell>
-                          )}
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{statusCell}</TableCell>
-                          {!isServiciosPublicosUser && (
-                            <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
-                              {complaint.loaded_by_user?.full_name ??
-                                "Usuario no disponible"}
-                            </TableCell>
-                          )}
-                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">{actionsCell}</TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {display.serviceLabel}
+                          </TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {display.causeLabel}
+                          </TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {display.sinceWhenLabel}
+                          </TableCell>
+                          <TableCell className="min-w-[200px] max-w-[360px] px-3 py-3 text-sm">
+                            <span
+                              className="block line-clamp-2 whitespace-normal break-words"
+                              title={display.detailLabel !== "-" ? display.detailLabel : undefined}
+                            >
+                              {display.detailLabel}
+                            </span>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap px-3 py-3 text-sm">
+                            {display.resolutionDateLabel}
+                          </TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {statusCell}
+                          </TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {complaint.loaded_by_user?.full_name ?? "Usuario no disponible"}
+                          </TableCell>
+                          <TableCell className="whitespace-normal break-words px-3 py-3 text-sm">
+                            {actionsCell}
+                          </TableCell>
                         </>
                       )}
                     </TableRow>

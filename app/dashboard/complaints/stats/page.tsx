@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,8 @@ import {
 import {
   BarChart3,
   Clock3,
+  ChevronLeft,
+  ChevronRight,
   Download,
   ExternalLink,
   FilterX,
@@ -31,6 +33,36 @@ import { useUser } from "@/hooks/useUser";
 type StatItem = {
   name: string;
   count: number;
+};
+
+type ComplaintTrendPoint = {
+  date: string;
+  received: number;
+  resolved: number;
+  pending: number;
+};
+
+type ServiceComplaintTrendPoint = {
+  date: string;
+  service: string;
+  count: number;
+};
+
+type ComplaintTrendMeta = {
+  futureIntakeCount: number;
+  invalidIntakeCount: number;
+  futureResolutionCount: number;
+  invalidResolutionCount: number;
+  pendingWithoutValidIntakeCount: number;
+};
+
+type TrendPeriodView = "auto" | "daily" | "monthly" | "quarterly" | "yearly";
+
+type TrendChartPoint = ComplaintTrendPoint & {
+  key: string;
+  label: string;
+  start: string;
+  end: string;
 };
 
 type ResolutionTimeStat = {
@@ -81,6 +113,9 @@ type StatsData = {
   resolvedPercentage: number;
   oldestInProgress: DetailComplaintItem[];
   resolutionTimes?: ResolutionTimes;
+  trend?: ComplaintTrendPoint[];
+  trendMeta?: ComplaintTrendMeta;
+  serviceTrend?: ServiceComplaintTrendPoint[];
   detail?: {
     group: string | null;
     value: string | null;
@@ -517,6 +552,1649 @@ function ResolutionTimeBars({
             ))}
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+
+const TREND_MONTH_NAMES = [
+  "ene", "feb", "mar", "abr", "may", "jun",
+  "jul", "ago", "sep", "oct", "nov", "dic",
+];
+
+const formatTrendPeriodLabel = (
+  date: string,
+  view: Exclude<TrendPeriodView, "auto">,
+) => {
+  const [year, month, day] = date.split("-").map(Number);
+
+  if (view === "yearly") return String(year);
+  if (view === "quarterly") {
+    return `T${Math.floor((month - 1) / 3) + 1} ${year}`;
+  }
+  if (view === "monthly") {
+    return `${TREND_MONTH_NAMES[month - 1]} ${year}`;
+  }
+
+  return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}`;
+};
+
+// Construye una curva suave a partir de puntos reales, sin alterar sus valores.
+const buildSmoothPath = (points: { x: number; y: number }[]) => {
+  if (points.length === 0) return "";
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+
+  let path = `M ${points[0].x} ${points[0].y}`;
+
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const previous = points[index - 1] ?? points[index];
+    const current = points[index];
+    const next = points[index + 1];
+    const following = points[index + 2] ?? next;
+
+    const control1X = current.x + (next.x - previous.x) / 6;
+    const lowY = Math.min(current.y, next.y);
+    const highY = Math.max(current.y, next.y);
+    const control1Y = Math.min(
+      highY,
+      Math.max(lowY, current.y + (next.y - previous.y) / 6),
+    );
+    const control2X = next.x - (following.x - current.x) / 6;
+    const control2Y = Math.min(
+      highY,
+      Math.max(lowY, next.y - (following.y - current.y) / 6),
+    );
+
+    path += ` C ${control1X} ${control1Y}, ${control2X} ${control2Y}, ${next.x} ${next.y}`;
+  }
+
+  return path;
+};
+
+// Tooltip flotante compartido: queda junto al punto tocado, sin añadir una
+// tarjeta debajo del gráfico ni modificar sus valores o filtros.
+type ChartPopupPosition = {
+  key: string;
+  x: number;
+  y: number;
+  side: "left" | "right";
+};
+
+const getChartPressPosition = (
+  event: ReactMouseEvent<SVGGElement>,
+  chartWidth: number,
+  chartHeight: number,
+): { x: number; y: number } | null => {
+  const svg = event.currentTarget.ownerSVGElement;
+  const bounds = svg?.getBoundingClientRect();
+  if (!bounds || bounds.width === 0 || bounds.height === 0) return null;
+  return {
+    x: Math.max(0, Math.min(chartWidth, ((event.clientX - bounds.left) / bounds.width) * chartWidth)),
+    y: Math.max(0, Math.min(chartHeight, ((event.clientY - bounds.top) / bounds.height) * chartHeight)),
+  };
+};
+
+function ChartPointPopup({
+  position,
+  chartWidth,
+  chartHeight,
+  mobile = false,
+  onClose,
+  children,
+}: {
+  position: ChartPopupPosition;
+  chartWidth: number;
+  chartHeight: number;
+  mobile?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  // Se mantiene visible dentro de la altura del gráfico, también en móvil.
+  const leftPercent = (position.x / chartWidth) * 100;
+  const topPercent = Math.max(40, Math.min(60, (position.y / chartHeight) * 100));
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30">
+      <div
+        role="dialog"
+        aria-label="Detalle del punto seleccionado"
+        className="pointer-events-auto absolute w-[288px] max-h-[260px] overflow-y-auto rounded-2xl border border-[#00A27F]/40 bg-background/95 p-3.5 text-foreground shadow-2xl ring-1 ring-black/5 backdrop-blur-md"
+        style={{
+          left: mobile
+            ? `clamp(128px, ${leftPercent}%, calc(100% - 128px))`
+            : `${leftPercent}%`,
+          top: `${topPercent}%`,
+          width: mobile ? "min(248px, calc(100% - 12px))" : undefined,
+          transform: mobile
+            ? "translate(-50%, -50%)"
+            : position.side === "left"
+              ? "translate(calc(-100% - 12px), -50%)"
+              : "translate(12px, -50%)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar detalle del gráfico"
+          className="absolute right-2 top-2 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A27F]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// En móvil mostramos bloques legibles de períodos, sin scroll horizontal.
+// Se preservan los datos originales y todas las vistas de escritorio.
+const useCompactChartLayout = () => {
+  const [compact, setCompact] = useState(false);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 639px)");
+    const update = () => setCompact(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  return compact;
+};
+
+function ChartMobilePager({
+  label,
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward,
+}: {
+  label: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onBack: () => void;
+  onForward: () => void;
+}) {
+  return (
+    <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-1.5 py-2 sm:hidden">
+      <button
+        type="button"
+        onClick={onBack}
+        disabled={!canGoBack}
+        aria-label="Ver meses anteriores"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold text-foreground transition hover:bg-background disabled:opacity-30"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        Anteriores
+      </button>
+      <span className="min-w-0 flex-1 text-center text-[11px] font-bold text-[#008568] dark:text-emerald-300">
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={onForward}
+        disabled={!canGoForward}
+        aria-label="Ver meses siguientes"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold text-foreground transition hover:bg-background disabled:opacity-30"
+      >
+        Siguientes
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+function ComplaintTrendChart({
+  data,
+  meta,
+  resolvedCount,
+}: {
+  data: ComplaintTrendPoint[];
+  meta?: ComplaintTrendMeta;
+  resolvedCount: number;
+}) {
+  const [view, setView] = useState<TrendPeriodView>("auto");
+  const isMobileChart = useCompactChartLayout();
+  const [mobilePageOffset, setMobilePageOffset] = useState(0);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [popupPosition, setPopupPosition] = useState<ChartPopupPosition | null>(null);
+  const [showReceived, setShowReceived] = useState(true);
+  const [showResolved, setShowResolved] = useState(true);
+  const [showResolutionTrend, setShowResolutionTrend] = useState(true);
+
+  useEffect(() => {
+    if (!popupPosition) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPopupPosition(null);
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [popupPosition]);
+
+  const autoView = useMemo<Exclude<TrendPeriodView, "auto">>(() => {
+    if (data.length <= 75) return "daily";
+
+    const first = data[0]?.date;
+    const last = data[data.length - 1]?.date;
+    if (!first || !last) return "monthly";
+
+    const [firstYear, firstMonth, firstDay] = first.split("-").map(Number);
+    const [lastYear, lastMonth, lastDay] = last.split("-").map(Number);
+    const firstUtc = Date.UTC(firstYear, firstMonth - 1, firstDay);
+    const lastUtc = Date.UTC(lastYear, lastMonth - 1, lastDay);
+    const daySpan = Math.max(
+      1,
+      Math.floor((lastUtc - firstUtc) / 86400000) + 1,
+    );
+    const monthSpan =
+      (lastYear - firstYear) * 12 + lastMonth - firstMonth + 1;
+
+    if (daySpan <= 75) return "daily";
+    if (monthSpan <= 48) return "monthly";
+    if (monthSpan <= 120) return "quarterly";
+    return "yearly";
+  }, [data]);
+
+  const activeView = view === "auto" ? autoView : view;
+
+  const chartData = useMemo<TrendChartPoint[]>(() => {
+    const periods = new Map<string, TrendChartPoint>();
+
+    data.forEach((point) => {
+      const [year, month, day] = point.date.split("-").map(Number);
+      let key = point.date;
+      let startDate = point.date;
+      let endDate = point.date;
+
+      if (activeView === "monthly") {
+        key = `${year}-${String(month).padStart(2, "0")}`;
+        startDate = `${key}-01`;
+        const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        endDate = `${key}-${String(lastDay).padStart(2, "0")}`;
+      } else if (activeView === "quarterly") {
+        const quarter = Math.floor((month - 1) / 3) + 1;
+        const firstMonth = (quarter - 1) * 3 + 1;
+        const lastMonth = firstMonth + 2;
+        key = `${year}-T${quarter}`;
+        startDate = `${year}-${String(firstMonth).padStart(2, "0")}-01`;
+        const lastDay = new Date(Date.UTC(year, lastMonth, 0)).getUTCDate();
+        endDate = `${year}-${String(lastMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+      } else if (activeView === "yearly") {
+        key = String(year);
+        startDate = `${year}-01-01`;
+        endDate = `${year}-12-31`;
+      }
+
+      const current = periods.get(key) ?? {
+        key,
+        date: startDate,
+        start: startDate,
+        end: endDate,
+        label: formatTrendPeriodLabel(startDate, activeView),
+        received: 0,
+        resolved: 0,
+        pending: 0,
+      };
+
+      current.received += point.received;
+      current.resolved += point.resolved;
+      // Cuenta los reclamos que siguen abiertos hoy, agrupados por su fecha de alta.
+      current.pending += point.pending;
+      periods.set(key, current);
+    });
+
+    return Array.from(periods.values()).sort((a, b) =>
+      a.start.localeCompare(b.start),
+    );
+  }, [data, activeView]);
+
+  // La serie completa sigue determinando las estadísticas y la media móvil.
+  // Solo se divide la representación visual en móvil.
+  const mobilePageSize = activeView === "daily" ? 7 : activeView === "quarterly" ? 4 : 6;
+  const mobileMaxOffset = Math.max(0, Math.ceil(chartData.length / mobilePageSize) - 1);
+  const safeMobileOffset = Math.min(mobilePageOffset, mobileMaxOffset);
+  const visibleStartIndex = isMobileChart
+    ? Math.max(0, chartData.length - (safeMobileOffset + 1) * mobilePageSize)
+    : 0;
+  const visibleEndIndex = isMobileChart
+    ? Math.max(0, chartData.length - safeMobileOffset * mobilePageSize)
+    : chartData.length;
+  const visibleChartData = chartData.slice(visibleStartIndex, visibleEndIndex);
+  const mobileRangeLabel = visibleChartData.length > 0
+    ? `${visibleChartData[0].label} – ${visibleChartData[visibleChartData.length - 1].label}`
+    : "Sin períodos";
+
+  useEffect(() => {
+    setMobilePageOffset(0);
+    setPopupPosition(null);
+  }, [chartData]);
+
+  useEffect(() => {
+    if (chartData.length === 0) {
+      setSelectedKey(null);
+      return;
+    }
+
+    setSelectedKey((current) => {
+      if (current && chartData.some((point) => point.key === current)) {
+        return current;
+      }
+
+      const latestWithActivity = [...chartData]
+        .reverse()
+        .find(
+          (point) =>
+            point.received > 0 || point.resolved > 0 || point.pending > 0,
+        );
+
+      return (latestWithActivity ?? chartData[chartData.length - 1]).key;
+    });
+  }, [chartData]);
+
+  const defaultSelectedPoint = [...chartData]
+    .reverse()
+    .find(
+      (point) =>
+        point.received > 0 || point.resolved > 0 || point.pending > 0,
+    );
+
+  const selectedPoint =
+    chartData.find((point) => point.key === selectedKey) ??
+    defaultSelectedPoint ??
+    chartData[chartData.length - 1] ??
+    null;
+
+  // Promedio móvil de tres períodos: período actual y los dos anteriores.
+  const resolutionMovingAverage = useMemo(
+    () =>
+      chartData.map((point, index) => {
+        const windowPoints = chartData.slice(Math.max(0, index - 2), index + 1);
+        const total = windowPoints.reduce((sum, item) => sum + item.resolved, 0);
+        return {
+          key: point.key,
+          value: total / Math.max(windowPoints.length, 1),
+        };
+      }),
+    [chartData],
+  );
+
+  const selectedPointIndex = selectedPoint
+    ? chartData.findIndex((point) => point.key === selectedPoint.key)
+    : -1;
+  const selectedMovingAverage =
+    selectedPointIndex >= 0
+      ? resolutionMovingAverage[selectedPointIndex]?.value ?? 0
+      : 0;
+  const previousPoint =
+    selectedPointIndex > 0 ? chartData[selectedPointIndex - 1] : null;
+  const receivedVariation =
+    previousPoint && selectedPoint
+      ? selectedPoint.received - previousPoint.received
+      : null;
+
+  const totalReceived = chartData.reduce(
+    (sum, point) => sum + point.received,
+    0,
+  );
+  const totalResolved = chartData.reduce(
+    (sum, point) => sum + point.resolved,
+    0,
+  );
+  // El total de reclamos Resueltos puede ser mayor que la cantidad que
+  // tiene una fecha válida para representarse en el gráfico.
+  const resolvedNotPlotted = Math.max(0, resolvedCount - totalResolved);
+  const formatNumber = (value: number) =>
+    value.toLocaleString("es-AR", { maximumFractionDigits: 0 });
+
+  const formatDate = (value: string) => {
+    const [year, month, day] = value.split("-").map(Number);
+    return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+  };
+
+  const periodRangeLabel = selectedPoint
+    ? selectedPoint.start === selectedPoint.end
+      ? formatDate(selectedPoint.start)
+      : `${formatDate(selectedPoint.start)} al ${formatDate(selectedPoint.end)}`
+    : "";
+
+  // En móvil el gráfico completo ocupa el ancho disponible y muestra seis meses.
+  const chartWidth = isMobileChart
+    ? 320
+    : activeView === "monthly"
+      ? Math.max(1200, chartData.length * 58 + 100)
+      : 1200;
+  const chartHeight = isMobileChart ? 282 : 350;
+  const margin = isMobileChart
+    ? { top: 26, right: 7, bottom: 47, left: 44 }
+    : { top: 30, right: 28, bottom: 58, left: 66 };
+  const plotWidth = chartWidth - margin.left - margin.right;
+  const plotHeight = chartHeight - margin.top - margin.bottom;
+  const slotWidth = plotWidth / Math.max(visibleChartData.length, 1);
+  const activeSeriesCount = Number(showReceived) + Number(showResolved);
+  const barGap = activeSeriesCount > 1 ? 3 : 0;
+  const barWidth =
+    activeSeriesCount > 0
+      ? Math.max(
+          2,
+          Math.min(20, (slotWidth * 0.72 - barGap) / activeSeriesCount),
+        )
+      : 0;
+
+  const visibleMaximum = Math.max(
+    0,
+    ...visibleChartData.map((point) =>
+      Math.max(
+        showReceived ? point.received : 0,
+        showResolved || showResolutionTrend ? point.resolved : 0,
+      ),
+    ),
+  );
+  const axisMax = Math.max(4, Math.ceil(visibleMaximum / 4) * 4);
+  const yMain = (value: number) =>
+    margin.top + plotHeight - (value / axisMax) * plotHeight;
+
+  const selectChartPeriod = (
+    key: string,
+    fallbackX: number,
+    fallbackY: number,
+    event?: ReactMouseEvent<SVGGElement>,
+  ) => {
+    const pressed = event ? getChartPressPosition(event, chartWidth, chartHeight) : null;
+    setSelectedKey(key);
+    setPopupPosition({
+      key,
+      x: pressed?.x ?? fallbackX,
+      y: pressed?.y ?? fallbackY,
+      side: event && event.clientX > window.innerWidth * 0.62 ? "left" : "right",
+    });
+  };
+
+  const labelStep = activeView === "monthly" ? 1 : Math.max(1, Math.ceil(visibleChartData.length / 9));
+
+  const resolutionTrendPoints = visibleChartData.map((point, index) => ({
+    key: point.key,
+    label: point.label,
+    value: resolutionMovingAverage[visibleStartIndex + index]?.value ?? 0,
+    x: margin.left + slotWidth * (index + 0.5),
+    y: yMain(resolutionMovingAverage[visibleStartIndex + index]?.value ?? 0),
+  }));
+  const resolutionTrendPath =
+    showResolutionTrend && totalResolved > 0
+      ? buildSmoothPath(resolutionTrendPoints)
+      : "";
+  const hasVisibleSeries =
+    activeSeriesCount > 0 || (showResolutionTrend && totalResolved > 0);
+
+  const warningParts: string[] = [];
+  if ((meta?.futureIntakeCount ?? 0) > 0) {
+    warningParts.push(
+      `${formatNumber(meta?.futureIntakeCount ?? 0)} con fecha de ingreso posterior a hoy`,
+    );
+  }
+  if ((meta?.invalidIntakeCount ?? 0) > 0) {
+    warningParts.push(
+      `${formatNumber(meta?.invalidIntakeCount ?? 0)} con fecha de ingreso inválida`,
+    );
+  }
+  if ((meta?.futureResolutionCount ?? 0) > 0) {
+    warningParts.push(
+      `${formatNumber(meta?.futureResolutionCount ?? 0)} con fecha de resolución posterior a hoy`,
+    );
+  }
+  if ((meta?.invalidResolutionCount ?? 0) > 0) {
+    warningParts.push(
+      `${formatNumber(meta?.invalidResolutionCount ?? 0)} sin fecha de resolución válida o anterior al ingreso`,
+    );
+  }
+
+  const periodOptions: { value: TrendPeriodView; label: string }[] = [
+    { value: "auto", label: "Automático" },
+    { value: "daily", label: "Día" },
+    { value: "monthly", label: "Mes" },
+    { value: "quarterly", label: "Trimestre" },
+    { value: "yearly", label: "Año" },
+  ];
+
+  const periodUnitLabel =
+    activeView === "daily"
+      ? "diarios"
+      : activeView === "monthly"
+        ? "mensuales"
+        : activeView === "quarterly"
+          ? "trimestrales"
+          : "anuales";
+
+  return (
+    <Card className="min-w-0 overflow-hidden rounded-2xl border-border bg-card text-card-foreground shadow-sm">
+      <CardHeader className="gap-4 pb-3">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+          <div>
+            <CardTitle className="text-base font-bold text-foreground">
+              Evolución de reclamos
+            </CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Compará cuándo ingresan y cuándo se resuelven. Tocá una barra o punto para ver los valores en un detalle flotante.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1">
+            {periodOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => { setView(option.value); setPopupPosition(null); }}
+                disabled={option.value === "daily" && data.length > 366}
+                aria-pressed={view === option.value}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                  view === option.value
+                    ? "bg-[#00A27F] text-white shadow-sm"
+                    : "text-muted-foreground hover:bg-background hover:text-foreground"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowReceived((value) => !value)}
+            aria-pressed={showReceived}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              showReceived
+                ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+                : "border-border bg-muted/30 text-muted-foreground opacity-60"
+            }`}
+          >
+            <span className="h-2.5 w-2.5 rounded-sm bg-blue-500" />
+            Ingresados
+            <span className="font-bold">{formatNumber(totalReceived)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowResolved((value) => !value)}
+            aria-pressed={showResolved}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              showResolved
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
+                : "border-border bg-muted/30 text-muted-foreground opacity-60"
+            }`}
+          >
+            <span className="h-0.5 w-4 rounded bg-emerald-500" />
+            Resueltos totales
+            <span className="font-bold">{formatNumber(resolvedCount)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowResolutionTrend((value) => !value)}
+            aria-pressed={showResolutionTrend}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              showResolutionTrend
+                ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300"
+                : "border-border bg-muted/30 text-muted-foreground opacity-60"
+            }`}
+          >
+            <span className="h-0.5 w-4 rounded bg-teal-700 dark:bg-teal-400" />
+            Tendencia de resolución · media móvil 3 períodos
+          </button>
+
+          <span className="ml-auto text-xs text-muted-foreground">
+            {chartData.length} períodos · {periodUnitLabel}
+          </span>
+        </div>
+        <div className="space-y-1 text-[11px] leading-relaxed text-muted-foreground sm:text-xs">
+          <p>
+            <strong className="font-semibold text-foreground">{formatNumber(totalResolved)}</strong> resueltos con fecha válida se muestran en el gráfico.
+            {resolvedNotPlotted > 0 && (
+              <> <strong className="font-semibold text-foreground">{formatNumber(resolvedNotPlotted)}</strong> no se grafican por fechas faltantes o inconsistentes, pero siguen contando como Resueltos.</>
+            )}
+          </p>
+          <p>Media móvil (3 períodos): promedio del actual y los dos anteriores; suaviza las variaciones.</p>
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        {chartData.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            No hay fechas válidas para construir la evolución con los filtros seleccionados.
+          </p>
+        ) : (
+          <>
+            {isMobileChart && (
+              <ChartMobilePager
+                label={mobileRangeLabel}
+                canGoBack={safeMobileOffset < mobileMaxOffset}
+                canGoForward={safeMobileOffset > 0}
+                onBack={() => { setMobilePageOffset((page) => Math.min(mobileMaxOffset, page + 1)); setPopupPosition(null); }}
+                onForward={() => { setMobilePageOffset((page) => Math.max(0, page - 1)); setPopupPosition(null); }}
+              />
+            )}
+            <div className="w-full min-w-0 overflow-visible pb-2 sm:overflow-x-auto">
+              {!hasVisibleSeries ? (
+                <p className="py-10 text-center text-sm text-muted-foreground">
+                  Activá alguna serie para mostrar el gráfico.
+                </p>
+              ) : (
+                <div className="relative w-full" style={isMobileChart ? undefined : { minWidth: `${chartWidth}px` }}>
+                  <svg
+                  viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                  role="group"
+                  aria-label="Gráfico interactivo de reclamos ingresados, resueltos y tendencia de resolución. Hacé clic en un período o punto de la curva para ver sus valores."
+                  className="block h-auto w-full"
+                >
+                  {Array.from({ length: 5 }, (_, index) => {
+                    const ratio = index / 4;
+                    const value = Math.round(axisMax * (1 - ratio));
+                    const y = margin.top + ratio * plotHeight;
+
+                    return (
+                      <g key={`main-grid-${index}`}>
+                        <line
+                          x1={margin.left}
+                          y1={y}
+                          x2={chartWidth - margin.right}
+                          y2={y}
+                          stroke="currentColor"
+                          strokeOpacity="0.13"
+                          strokeDasharray="4 5"
+                        />
+                        <text
+                          x={margin.left - 12}
+                          y={y + 4}
+                          textAnchor="end"
+                          fontSize="11"
+                          fill="currentColor"
+                          opacity="0.7"
+                        >
+                          {formatNumber(value)}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  <text
+                    x={margin.left}
+                    y={15}
+                    fontSize="11"
+                    fill="currentColor"
+                    opacity="0.7"
+                  >
+                    Cantidad de reclamos
+                  </text>
+
+                  {visibleChartData.map((point, index) => {
+                    const centerX = margin.left + slotWidth * (index + 0.5);
+                    const groupWidth =
+                      activeSeriesCount * barWidth +
+                      Math.max(0, activeSeriesCount - 1) * barGap;
+                    const firstX = centerX - groupWidth / 2;
+                    const receivedX = firstX;
+                    const resolvedX =
+                      firstX + (showReceived ? barWidth + barGap : 0);
+                    const isSelected = point.key === selectedPoint?.key;
+
+                    return (
+                      <g
+                        key={point.key}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${point.label}: ${formatNumber(point.received)} ingresados y ${formatNumber(point.resolved)} resueltos. Seleccionar período.`}
+                        onClick={(event) =>
+                          selectChartPeriod(point.key, centerX, yMain(Math.max(point.received, point.resolved)), event)
+                        }
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            selectChartPeriod(point.key, centerX, yMain(Math.max(point.received, point.resolved)));
+                          }
+                        }}
+                        className="cursor-pointer outline-none"
+                      >
+                        <title>
+                          {`${point.label} · Ingresados: ${formatNumber(point.received)} · Resueltos: ${formatNumber(point.resolved)}`}
+                        </title>
+                        {isSelected && (
+                          <rect
+                            x={margin.left + slotWidth * index + 1}
+                            y={margin.top}
+                            width={Math.max(0, slotWidth - 2)}
+                            height={plotHeight}
+                            rx="5"
+                            fill="#00A27F"
+                            fillOpacity="0.09"
+                            pointerEvents="none"
+                          />
+                        )}
+
+                        <rect
+                          x={margin.left + slotWidth * index}
+                          y={margin.top}
+                          width={slotWidth}
+                          height={plotHeight}
+                          fill="transparent"
+                        />
+
+                        {showReceived && (
+                          <rect
+                            x={receivedX}
+                            y={yMain(point.received)}
+                            width={barWidth}
+                            height={Math.max(
+                              0,
+                              margin.top + plotHeight - yMain(point.received),
+                            )}
+                            rx="3"
+                            fill="#3B82F6"
+                            fillOpacity={isSelected ? 1 : 0.82}
+                            stroke={isSelected ? "#1D4ED8" : "none"}
+                            strokeWidth="1"
+                          >
+                            <title>{`${point.label} · Ingresados: ${formatNumber(point.received)}`}</title>
+                          </rect>
+                        )}
+
+                        {showResolved && (
+                          <rect
+                            x={resolvedX}
+                            y={yMain(point.resolved)}
+                            width={barWidth}
+                            height={Math.max(
+                              0,
+                              margin.top + plotHeight - yMain(point.resolved),
+                            )}
+                            rx="3"
+                            fill="#10B981"
+                            fillOpacity={isSelected ? 1 : 0.86}
+                            stroke={isSelected ? "#047857" : "none"}
+                            strokeWidth="1"
+                          >
+                            <title>{`${point.label} · Resueltos: ${formatNumber(point.resolved)}`}</title>
+                          </rect>
+                        )}
+
+                        {activeView !== "monthly" && visibleChartData.length <= 18 && (
+                          <text
+                            x={centerX}
+                            y={margin.top + plotHeight + 18}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fill="currentColor"
+                            opacity="0.65"
+                            pointerEvents="none"
+                          >
+                            {point.label}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {showResolutionTrend && totalResolved > 0 && (
+                    <>
+                      <path
+                        d={resolutionTrendPath}
+                        fill="none"
+                        stroke="#0F766E"
+                        strokeWidth="3.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        pointerEvents="none"
+                      />
+                      {resolutionTrendPoints.map((point) => {
+                        const isSelected = point.key === selectedPoint?.key;
+                        return (
+                          <g
+                            key={`resolution-average-${point.key}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`${point.label}: promedio móvil de resoluciones ${point.value.toLocaleString("es-AR", { maximumFractionDigits: 1 })}. Seleccionar período.`}
+                            onClick={(event) => selectChartPeriod(point.key, point.x, point.y, event)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                selectChartPeriod(point.key, point.x, point.y);
+                              }
+                            }}
+                            className="cursor-pointer outline-none"
+                          >
+                            <title>{`${point.label} · Tendencia de resolución (promedio móvil de 3 períodos): ${point.value.toLocaleString("es-AR", { maximumFractionDigits: 1 })}`}</title>
+                            <circle
+                              cx={point.x}
+                              cy={point.y}
+                              r={isSelected ? 5.5 : 3.5}
+                              fill="#FFFFFF"
+                              stroke="#0F766E"
+                              strokeWidth={isSelected ? 3 : 2}
+                            />
+                          </g>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  {(activeView === "monthly" || visibleChartData.length > 18) &&
+                    visibleChartData.map((point, index) => {
+                      if (index % labelStep !== 0 && index !== visibleChartData.length - 1) return null;
+                      const monthLabel = activeView === "monthly"
+                        ? TREND_MONTH_NAMES[Number(point.start.slice(5, 7)) - 1]
+                        : point.label;
+                      const showYear = activeView === "monthly" &&
+                        (index === 0 || point.start.slice(0, 4) !== visibleChartData[index - 1]?.start.slice(0, 4));
+                      return (
+                        <g key={`main-label-${point.key}`} pointerEvents="none">
+                          <text
+                            x={margin.left + slotWidth * (index + 0.5)}
+                            y={activeView === "monthly" ? chartHeight - 32 : chartHeight - 22}
+                            textAnchor="middle"
+                            fontSize="11"
+                            fontWeight={activeView === "monthly" ? 500 : 400}
+                            fill="currentColor"
+                            opacity="0.85"
+                          >
+                            {monthLabel}
+                          </text>
+                          {showYear && (
+                            <text
+                              x={margin.left + slotWidth * (index + 0.5)}
+                              y={chartHeight - 13}
+                              textAnchor="middle"
+                              fontSize="10"
+                              fontWeight="700"
+                              fill="currentColor"
+                              opacity="0.78"
+                            >
+                              {point.start.slice(0, 4)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                </svg>
+                  {popupPosition && selectedPoint && popupPosition.key === selectedPoint.key && (
+                    <ChartPointPopup
+                      position={popupPosition}
+                      chartWidth={chartWidth}
+                      chartHeight={chartHeight}
+                      mobile={isMobileChart}
+                      onClose={() => setPopupPosition(null)}
+                    >
+                      <p className="pr-7 text-sm font-bold text-foreground">{selectedPoint.label}</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">{periodRangeLabel}</p>
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-blue-50 p-2 dark:bg-blue-950/40">
+                          <p className="text-[11px] text-blue-800 dark:text-blue-200">Ingresados</p>
+                          <p className="text-xl font-bold tabular-nums text-blue-600 dark:text-blue-300">{formatNumber(selectedPoint.received)}</p>
+                        </div>
+                        <div className="rounded-xl bg-emerald-50 p-2 dark:bg-emerald-950/40">
+                          <p className="text-[11px] text-emerald-800 dark:text-emerald-200">Resueltos</p>
+                          <p className="text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-300">{formatNumber(selectedPoint.resolved)}</p>
+                        </div>
+                      </div>
+                      <div className="mt-2 space-y-1 text-xs">
+                        <p className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Tendencia (3 períodos)</span>
+                          <strong className="tabular-nums text-teal-700 dark:text-teal-300">{selectedMovingAverage.toLocaleString("es-AR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</strong>
+                        </p>
+                        <p className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Variación de ingresos</span>
+                          <strong className="tabular-nums">{receivedVariation === null ? "—" : `${receivedVariation > 0 ? "+" : ""}${formatNumber(receivedVariation)}`}</strong>
+                        </p>
+                      </div>
+                    </ChartPointPopup>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <p className="mt-1 text-xs text-muted-foreground sm:hidden">
+              Consultá los meses con «Anteriores» y «Siguientes». Tocá una barra o punto para ver el detalle, sin desplazamiento horizontal.
+            </p>
+
+          </>
+        )}
+
+        {warningParts.length > 0 && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            <p className="font-semibold">
+              Hay fechas que no se pueden representar en la evolución.
+            </p>
+            <p className="mt-1">
+              Se excluyeron {warningParts.join("; ")}. Los registros originales no se modificaron y siguen formando parte de los demás indicadores.
+            </p>
+          </div>
+        )}
+
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Barras azules: reclamos ingresados. Barras verdes: reclamos resueltos con fecha válida.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+
+const SERVICE_TREND_COLORS = [
+  "#2563EB",
+  "#059669",
+  "#F97316",
+  "#8B5CF6",
+  "#DB2777",
+  "#0891B2",
+  "#CA8A04",
+  "#4F46E5",
+  "#EA580C",
+  "#0D9488",
+  "#A855F7",
+  "#DC2626",
+  "#64748B",
+  "#65A30D",
+  "#C026D3",
+];
+
+type ServiceTrendChartPeriod = {
+  key: string;
+  label: string;
+  start: string;
+  end: string;
+  values: Record<string, number>;
+};
+
+const addUtcDayToKey = (dateKey: string) => {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  return [
+    next.getUTCFullYear(),
+    String(next.getUTCMonth() + 1).padStart(2, "0"),
+    String(next.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+};
+
+function ServiceComplaintTrendChart({
+  data,
+}: {
+  data: ServiceComplaintTrendPoint[];
+}) {
+  const [view, setView] = useState<TrendPeriodView>("auto");
+  const isMobileChart = useCompactChartLayout();
+  const [mobilePageOffset, setMobilePageOffset] = useState(0);
+  const [showAllServiceLegend, setShowAllServiceLegend] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [popupPosition, setPopupPosition] = useState<ChartPopupPosition | null>(null);
+  const [selectedService, setSelectedService] = useState<string | null>(null);
+  const [visibleServices, setVisibleServices] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!popupPosition) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPopupPosition(null);
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [popupPosition]);
+
+  const sortedDates = useMemo(
+    () => data.map((point) => point.date).filter(Boolean).sort(),
+    [data],
+  );
+
+  const dateSpanDays = useMemo(() => {
+    if (sortedDates.length === 0) return 0;
+    const first = sortedDates[0].split("-").map(Number);
+    const last = sortedDates[sortedDates.length - 1].split("-").map(Number);
+    const firstUtc = Date.UTC(first[0], first[1] - 1, first[2]);
+    const lastUtc = Date.UTC(last[0], last[1] - 1, last[2]);
+    return Math.max(1, Math.floor((lastUtc - firstUtc) / 86400000) + 1);
+  }, [sortedDates]);
+
+  const autoView = useMemo<Exclude<TrendPeriodView, "auto">>(() => {
+    if (sortedDates.length === 0) return "monthly";
+
+    const first = sortedDates[0];
+    const last = sortedDates[sortedDates.length - 1];
+    const [firstYear, firstMonth, firstDay] = first.split("-").map(Number);
+    const [lastYear, lastMonth, lastDay] = last.split("-").map(Number);
+    const firstUtc = Date.UTC(firstYear, firstMonth - 1, firstDay);
+    const lastUtc = Date.UTC(lastYear, lastMonth - 1, lastDay);
+    const daySpan = Math.max(
+      1,
+      Math.floor((lastUtc - firstUtc) / 86400000) + 1,
+    );
+    const monthSpan =
+      (lastYear - firstYear) * 12 + lastMonth - firstMonth + 1;
+
+    if (daySpan <= 75) return "daily";
+    if (monthSpan <= 48) return "monthly";
+    if (monthSpan <= 120) return "quarterly";
+    return "yearly";
+  }, [sortedDates]);
+
+  const activeView = view === "auto" ? autoView : view;
+
+  const serviceTotals = useMemo(() => {
+    const totals = new Map<string, number>();
+    data.forEach((point) => {
+      totals.set(point.service, (totals.get(point.service) ?? 0) + point.count);
+    });
+
+    return Array.from(totals.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "es"));
+  }, [data]);
+
+  const serviceNames = useMemo(
+    () => serviceTotals.map((item) => item.name),
+    [serviceTotals],
+  );
+
+  useEffect(() => {
+    setVisibleServices((current) => {
+      if (current.length === 0) return serviceNames.slice(0, 8);
+      const retained = current.filter((name) => serviceNames.includes(name));
+      return retained.length > 0 ? retained : serviceNames.slice(0, 8);
+    });
+
+    setSelectedService((current) =>
+      current && serviceNames.includes(current)
+        ? current
+        : serviceNames[0] ?? null,
+    );
+  }, [serviceNames]);
+
+  const chartData = useMemo<ServiceTrendChartPeriod[]>(() => {
+    if (data.length === 0 || sortedDates.length === 0) return [];
+
+    const periods = new Map<string, ServiceTrendChartPeriod>();
+
+    const ensurePeriod = (date: string) => {
+      const [year, month, day] = date.split("-").map(Number);
+      let key = date;
+      let start = date;
+      let end = date;
+
+      if (activeView === "monthly") {
+        key = `${year}-${String(month).padStart(2, "0")}`;
+        start = `${key}-01`;
+        const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        end = `${key}-${String(lastDay).padStart(2, "0")}`;
+      } else if (activeView === "quarterly") {
+        const quarter = Math.floor((month - 1) / 3) + 1;
+        const firstMonth = (quarter - 1) * 3 + 1;
+        const lastMonth = firstMonth + 2;
+        key = `${year}-T${quarter}`;
+        start = `${year}-${String(firstMonth).padStart(2, "0")}-01`;
+        const lastDay = new Date(Date.UTC(year, lastMonth, 0)).getUTCDate();
+        end = `${year}-${String(lastMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+      } else if (activeView === "yearly") {
+        key = String(year);
+        start = `${year}-01-01`;
+        end = `${year}-12-31`;
+      }
+
+      let period = periods.get(key);
+      if (!period) {
+        period = {
+          key,
+          label: formatTrendPeriodLabel(start, activeView),
+          start,
+          end,
+          values: Object.fromEntries(serviceNames.map((name) => [name, 0])),
+        };
+        periods.set(key, period);
+      }
+
+      return period;
+    };
+
+    data.forEach((point) => {
+      const period = ensurePeriod(point.date);
+      period.values[point.service] =
+        (period.values[point.service] ?? 0) + point.count;
+    });
+
+    // Completa los períodos sin ingresos con cero para que las curvas no salten
+    // directamente de un mes con actividad al siguiente mes con actividad.
+    let cursor = sortedDates[0];
+    const lastDate = sortedDates[sortedDates.length - 1];
+
+    while (cursor <= lastDate) {
+      ensurePeriod(cursor);
+      cursor = addUtcDayToKey(cursor);
+    }
+
+    return Array.from(periods.values()).sort((a, b) =>
+      a.start.localeCompare(b.start),
+    );
+  }, [data, sortedDates, activeView, serviceNames]);
+
+  const mobilePageSize = activeView === "daily" ? 7 : activeView === "quarterly" ? 4 : 6;
+  const mobileMaxOffset = Math.max(0, Math.ceil(chartData.length / mobilePageSize) - 1);
+  const safeMobileOffset = Math.min(mobilePageOffset, mobileMaxOffset);
+  const visibleStartIndex = isMobileChart
+    ? Math.max(0, chartData.length - (safeMobileOffset + 1) * mobilePageSize)
+    : 0;
+  const visibleEndIndex = isMobileChart
+    ? Math.max(0, chartData.length - safeMobileOffset * mobilePageSize)
+    : chartData.length;
+  const visibleChartData = chartData.slice(visibleStartIndex, visibleEndIndex);
+  const mobileRangeLabel = visibleChartData.length > 0
+    ? `${visibleChartData[0].label} – ${visibleChartData[visibleChartData.length - 1].label}`
+    : "Sin períodos";
+
+  useEffect(() => {
+    setMobilePageOffset(0);
+    setPopupPosition(null);
+  }, [chartData]);
+
+  useEffect(() => {
+    if (chartData.length === 0) {
+      setSelectedKey(null);
+      return;
+    }
+
+    setSelectedKey((current) => {
+      if (current && chartData.some((point) => point.key === current)) {
+        return current;
+      }
+
+      const latestWithActivity = [...chartData]
+        .reverse()
+        .find((point) =>
+          Object.values(point.values).some((value) => value > 0),
+        );
+
+      return (latestWithActivity ?? chartData[chartData.length - 1]).key;
+    });
+  }, [chartData]);
+
+  const defaultSelectedPoint = [...chartData]
+    .reverse()
+    .find((point) => Object.values(point.values).some((value) => value > 0));
+
+  const selectedPoint =
+    chartData.find((point) => point.key === selectedKey) ??
+    defaultSelectedPoint ??
+    chartData[chartData.length - 1] ??
+    null;
+
+  const activeServices =
+    visibleServices.length > 0 ? visibleServices : serviceNames.slice(0, 8);
+
+  const formatNumber = (value: number) =>
+    value.toLocaleString("es-AR", { maximumFractionDigits: 0 });
+
+  const totalComplaints = chartData.reduce(
+    (total, period) =>
+      total +
+      serviceNames.reduce(
+        (sum, service) => sum + (period.values[service] ?? 0),
+        0,
+      ),
+    0,
+  );
+
+  const maxValue = Math.max(
+    0,
+    ...visibleChartData.flatMap((period) =>
+      activeServices.map((service) => period.values[service] ?? 0),
+    ),
+  );
+  const axisMax = Math.max(4, Math.ceil(maxValue / 4) * 4);
+
+  const chartWidth = isMobileChart
+    ? 320
+    : activeView === "monthly"
+      ? Math.max(1200, chartData.length * 58 + 100)
+      : 1200;
+  const chartHeight = isMobileChart ? 282 : 390;
+  const margin = isMobileChart
+    ? { top: 26, right: 7, bottom: 47, left: 44 }
+    : { top: 28, right: 30, bottom: 58, left: 68 };
+  const plotWidth = chartWidth - margin.left - margin.right;
+  const plotHeight = chartHeight - margin.top - margin.bottom;
+  const slotWidth = plotWidth / Math.max(visibleChartData.length, 1);
+  const y = (value: number) =>
+    margin.top + plotHeight - (value / axisMax) * plotHeight;
+
+  const selectServicePoint = (
+    key: string,
+    service: string,
+    fallbackX: number,
+    fallbackY: number,
+    event?: ReactMouseEvent<SVGGElement>,
+  ) => {
+    const pressed = event ? getChartPressPosition(event, chartWidth, chartHeight) : null;
+    setSelectedKey(key);
+    setSelectedService(service);
+    setPopupPosition({
+      key,
+      x: pressed?.x ?? fallbackX,
+      y: pressed?.y ?? fallbackY,
+      side: event && event.clientX > window.innerWidth * 0.62 ? "left" : "right",
+    });
+  };
+
+  const labelStep = activeView === "monthly" ? 1 : Math.max(1, Math.ceil(visibleChartData.length / 10));
+
+  const selectedServiceValue =
+    selectedPoint && selectedService
+      ? selectedPoint.values[selectedService] ?? 0
+      : 0;
+
+  const selectedPeriodTotal = selectedPoint
+    ? serviceNames.reduce(
+        (sum, service) => sum + (selectedPoint.values[service] ?? 0),
+        0,
+      )
+    : 0;
+
+  const selectedServiceDetails = selectedPoint
+    ? serviceNames
+        .map((name) => ({
+          name,
+          count: selectedPoint.values[name] ?? 0,
+          color: SERVICE_TREND_COLORS[
+            serviceNames.indexOf(name) % SERVICE_TREND_COLORS.length
+          ],
+        }))
+        .filter((item) => item.count > 0)
+        .sort((a, b) => b.count - a.count)
+    : [];
+
+  const periodOptions: { value: TrendPeriodView; label: string }[] = [
+    { value: "auto", label: "Automático" },
+    { value: "daily", label: "Día" },
+    { value: "monthly", label: "Mes" },
+    { value: "quarterly", label: "Trimestre" },
+    { value: "yearly", label: "Año" },
+  ];
+
+  const periodUnitLabel =
+    activeView === "daily"
+      ? "diarios"
+      : activeView === "monthly"
+        ? "mensuales"
+        : activeView === "quarterly"
+          ? "trimestrales"
+          : "anuales";
+
+  const toggleService = (service: string) => {
+    setVisibleServices((current) => {
+      const base = current.length > 0 ? current : serviceNames.slice(0, 8);
+
+      if (base.includes(service)) {
+        return base.length > 1
+          ? base.filter((name) => name !== service)
+          : base;
+      }
+
+      return [...base, service];
+    });
+  };
+
+  return (
+    <Card className="min-w-0 overflow-hidden rounded-2xl border-border bg-card text-card-foreground shadow-sm">
+      <CardHeader className="gap-4 pb-3">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+          <div>
+            <CardTitle className="text-base font-bold text-foreground">
+              Evolución de ingresos por servicio
+            </CardTitle>
+            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+              Cada curva representa los reclamos ingresados por servicio según su fecha de alta. Tocá un punto para consultar allí mismo los ingresos exactos del servicio.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1">
+            {periodOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => { setView(option.value); setPopupPosition(null); }}
+                disabled={option.value === "daily" && dateSpanDays > 366}
+                aria-pressed={view === option.value}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                  view === option.value
+                    ? "bg-[#00A27F] text-white shadow-sm"
+                    : "text-muted-foreground hover:bg-background hover:text-foreground"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+            {formatNumber(totalComplaints)} ingresos en el período filtrado
+          </span>
+          <span className="ml-auto text-xs text-muted-foreground">
+            {chartData.length} períodos · {periodUnitLabel}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(isMobileChart && !showAllServiceLegend ? serviceTotals.slice(0, 6) : serviceTotals).map((service) => {
+            const index = serviceNames.indexOf(service.name);
+            const color = SERVICE_TREND_COLORS[index % SERVICE_TREND_COLORS.length];
+            const active = activeServices.includes(service.name);
+
+            return (
+              <button
+                key={service.name}
+                type="button"
+                onClick={() => toggleService(service.name)}
+                aria-pressed={active}
+                title={`${active ? "Ocultar" : "Mostrar"} ${service.name} · ${formatNumber(service.count)} reclamos`}
+                className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? "border-border bg-background text-foreground shadow-sm"
+                    : "border-border bg-muted/30 text-muted-foreground opacity-55"
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: color }}
+                />
+                <span className="max-w-[190px] truncate">{service.name}</span>
+                <span className="font-bold tabular-nums">{formatNumber(service.count)}</span>
+              </button>
+            );
+          })}
+
+          {isMobileChart && serviceTotals.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAllServiceLegend((value) => !value)}
+              className="rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-foreground sm:hidden"
+            >
+              {showAllServiceLegend ? "Ver menos servicios" : "Ver más servicios"}
+            </button>
+          )}
+
+          {serviceNames.length > 8 && (
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleServices(
+                  activeServices.length === serviceNames.length
+                    ? serviceNames.slice(0, 8)
+                    : serviceNames,
+                )
+              }
+              className="rounded-full border border-[#00A27F]/30 bg-[#00A27F]/5 px-3 py-1.5 text-xs font-semibold text-[#008568] transition hover:bg-[#00A27F]/10 dark:text-emerald-300"
+            >
+              {activeServices.length === serviceNames.length
+                ? "Mostrar principales"
+                : "Mostrar todos"}
+            </button>
+          )}
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        {chartData.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            No hay ingresos con fechas válidas para los filtros seleccionados.
+          </p>
+        ) : activeServices.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            Activá al menos un servicio en la leyenda para mostrar su curva.
+          </p>
+        ) : (
+          <>
+            {isMobileChart && (
+              <ChartMobilePager
+                label={mobileRangeLabel}
+                canGoBack={safeMobileOffset < mobileMaxOffset}
+                canGoForward={safeMobileOffset > 0}
+                onBack={() => { setMobilePageOffset((page) => Math.min(mobileMaxOffset, page + 1)); setPopupPosition(null); }}
+                onForward={() => { setMobilePageOffset((page) => Math.max(0, page - 1)); setPopupPosition(null); }}
+              />
+            )}
+            <div className="w-full min-w-0 overflow-visible pb-2 sm:overflow-x-auto">
+              <div className="relative w-full" style={isMobileChart ? undefined : { minWidth: `${chartWidth}px` }}>
+                <svg
+                viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+                role="group"
+                aria-label="Gráfico interactivo de curvas de ingresos por servicio. Hacé clic en un punto para ver la cantidad exacta del período."
+                className="block h-auto w-full"
+              >
+                {Array.from({ length: 5 }, (_, index) => {
+                  const ratio = index / 4;
+                  const value = Math.round(axisMax * (1 - ratio));
+                  const yPosition = margin.top + ratio * plotHeight;
+
+                  return (
+                    <g key={`service-grid-${index}`}>
+                      <line
+                        x1={margin.left}
+                        y1={yPosition}
+                        x2={chartWidth - margin.right}
+                        y2={yPosition}
+                        stroke="currentColor"
+                        strokeOpacity="0.13"
+                        strokeDasharray="4 5"
+                      />
+                      <text
+                        x={margin.left - 12}
+                        y={yPosition + 4}
+                        textAnchor="end"
+                        fontSize="11"
+                        fill="currentColor"
+                        opacity="0.7"
+                      >
+                        {formatNumber(value)}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                <text
+                  x={margin.left}
+                  y={15}
+                  fontSize="11"
+                  fill="currentColor"
+                  opacity="0.7"
+                >
+                  Reclamos ingresados
+                </text>
+
+                {selectedPoint && visibleChartData.some((point) => point.key === selectedPoint.key) && (
+                  <rect
+                    x={
+                      margin.left +
+                      slotWidth * visibleChartData.findIndex(
+                        (point) => point.key === selectedPoint.key,
+                      ) +
+                      1
+                    }
+                    y={margin.top}
+                    width={Math.max(0, slotWidth - 2)}
+                    height={plotHeight}
+                    rx="5"
+                    fill="#00A27F"
+                    fillOpacity="0.07"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {activeServices.map((service) => {
+                  const serviceIndex = serviceNames.indexOf(service);
+                  const color =
+                    SERVICE_TREND_COLORS[
+                      serviceIndex % SERVICE_TREND_COLORS.length
+                    ];
+                  const points = visibleChartData.map((period, index) => ({
+                    key: period.key,
+                    label: period.label,
+                    value: period.values[service] ?? 0,
+                    x: margin.left + slotWidth * (index + 0.5),
+                    y: y(period.values[service] ?? 0),
+                  }));
+                  const path = buildSmoothPath(points);
+
+                  return (
+                    <g key={`service-series-${service}`}>
+                      <path
+                        d={path}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity="0.95"
+                        pointerEvents="none"
+                      />
+                      {points.map((point) => {
+                        const isSelected =
+                          point.key === selectedPoint?.key &&
+                          service === selectedService;
+
+                        return (
+                          <g
+                            key={`${service}-${point.key}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`${service}, ${point.label}: ${formatNumber(point.value)} reclamos ingresados. Seleccionar punto.`}
+                            onClick={(event) => selectServicePoint(point.key, service, point.x, point.y, event)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                selectServicePoint(point.key, service, point.x, point.y);
+                              }
+                            }}
+                            className="cursor-pointer outline-none"
+                          >
+                            <title>{`${service} · ${point.label}: ${formatNumber(point.value)} reclamos`}</title>
+                            <circle
+                              cx={point.x}
+                              cy={point.y}
+                              r={isSelected ? 6 : 3.5}
+                              fill={color}
+                              stroke="#FFFFFF"
+                              strokeWidth={isSelected ? 2.5 : 1.5}
+                            />
+                            <circle cx={point.x} cy={point.y} r="12" fill="transparent" />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+
+                {visibleChartData.map((point, index) => {
+                  if (visibleChartData.length > 14 && index % labelStep !== 0 && index !== visibleChartData.length - 1) return null;
+                  const monthLabel = activeView === "monthly"
+                    ? TREND_MONTH_NAMES[Number(point.start.slice(5, 7)) - 1]
+                    : point.label;
+                  const showYear = activeView === "monthly" &&
+                    (index === 0 || point.start.slice(0, 4) !== visibleChartData[index - 1]?.start.slice(0, 4));
+                  return (
+                    <g key={`service-label-${point.key}`} pointerEvents="none">
+                      <text
+                        x={margin.left + slotWidth * (index + 0.5)}
+                        y={activeView === "monthly" ? chartHeight - 32 : chartHeight - 22}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight={activeView === "monthly" ? 500 : 400}
+                        fill="currentColor"
+                        opacity="0.85"
+                      >
+                        {monthLabel}
+                      </text>
+                      {showYear && (
+                        <text
+                          x={margin.left + slotWidth * (index + 0.5)}
+                          y={chartHeight - 13}
+                          textAnchor="middle"
+                          fontSize="10"
+                          fontWeight="700"
+                          fill="currentColor"
+                          opacity="0.78"
+                        >
+                          {point.start.slice(0, 4)}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+                {popupPosition && selectedPoint && popupPosition.key === selectedPoint.key && (
+                  <ChartPointPopup
+                    position={popupPosition}
+                    chartWidth={chartWidth}
+                    chartHeight={chartHeight}
+                    mobile={isMobileChart}
+                    onClose={() => setPopupPosition(null)}
+                  >
+                    <p className="pr-7 text-sm font-bold text-foreground">{selectedPoint.label}</p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {selectedPoint.start === selectedPoint.end
+                        ? selectedPoint.start.split("-").reverse().join("/")
+                        : `${selectedPoint.start.split("-").reverse().join("/")} al ${selectedPoint.end.split("-").reverse().join("/")}`}
+                    </p>
+                    {selectedService && (
+                      <div className="mt-3 rounded-xl bg-[#00A27F]/10 p-2.5">
+                        <p className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: SERVICE_TREND_COLORS[serviceNames.indexOf(selectedService) % SERVICE_TREND_COLORS.length] }}
+                          />
+                          <span className="min-w-0 break-words">{selectedService}</span>
+                        </p>
+                        <p className="mt-1 text-2xl font-bold tabular-nums text-[#008568] dark:text-emerald-300">
+                          {formatNumber(selectedServiceValue)} <span className="text-xs font-normal text-muted-foreground">ingresos</span>
+                        </p>
+                      </div>
+                    )}
+                    <p className="mt-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">Total del período</span>
+                      <strong className="tabular-nums">{formatNumber(selectedPeriodTotal)}</strong>
+                    </p>
+                    {selectedServiceDetails.length > 0 && (
+                      <div className="mt-2 max-h-24 space-y-1 overflow-y-auto border-t border-border pt-2">
+                        {selectedServiceDetails.map((item) => (
+                          <button
+                            key={item.name}
+                            type="button"
+                            onClick={() => {
+                              setSelectedService(item.name);
+                              if (!activeServices.includes(item.name)) {
+                                setVisibleServices((current) => [...current, item.name]);
+                              }
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left text-[11px] transition hover:bg-muted"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                              <span className="truncate">{item.name}</span>
+                            </span>
+                            <strong className="shrink-0 tabular-nums">{formatNumber(item.count)}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </ChartPointPopup>
+                )}
+              </div>
+            </div>
+
+            <p className="mt-1 text-xs text-muted-foreground sm:hidden">
+              Consultá cada grupo de meses con «Anteriores» y «Siguientes», y tocá un punto para ver los ingresos por servicio.
+            </p>
+
+          </>
+        )}
+
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Cada línea corresponde a un servicio y cuenta reclamos por su fecha de alta. Los meses o períodos sin ingresos se representan con cero. Se respetan los filtros seleccionados y los permisos del usuario.
+        </p>
       </CardContent>
     </Card>
   );
@@ -2274,6 +3952,17 @@ export default function StatsPage() {
             </Card>
           </button>
         </div>
+
+        {!loading && stats && (
+          <>
+            <ComplaintTrendChart
+              data={stats.trend ?? []}
+              meta={stats.trendMeta}
+              resolvedCount={filteredResolvedCount}
+            />
+            <ServiceComplaintTrendChart data={stats.serviceTrend ?? []} />
+          </>
+        )}
 
         {loading ? (
           <Card className="rounded-2xl border-border bg-card text-card-foreground shadow-sm">
