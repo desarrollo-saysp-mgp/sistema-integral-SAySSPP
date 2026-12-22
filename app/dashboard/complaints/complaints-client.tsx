@@ -45,31 +45,8 @@ import { useUser } from "@/hooks/useUser";
 
 const VALID_STATUSES = ["En proceso", "Resuelto", "No resuelto"] as const;
 
-const ZONE_OPTIONS = Array.from({ length: 16 }, (_, i) => String(i + 1));
+// El filtro de zona se reemplazó por N° de reclamo y teléfono.
 
-// Mismo catálogo que el formulario Nuevo Reclamo de Arbolado.
-// No generar opciones desde extra_data: allí existen observaciones importadas.
-const ARBOLADO_DESCRIPTION_OPTIONS = [
-  "Rama colgada",
-  "Ramas sobre viviendas",
-  "Bolsas/Basura",
-  "Plazoleta, ramas bajas",
-  "Árbol caído",
-  "Ramas tapan luminarias",
-  "Elevación de copa",
-  "Plazoleta, ramas sobre cables",
-  "Ramas sobre techo",
-  "Ramas sobre cables",
-  "Ramas secas",
-  "Terreno con renuevos y malezas",
-  "Levantamiento de vereda",
-  "Árbol inclinado por tormenta",
-  "Rama caída sobre calle",
-  "Ramas se quiebran",
-  "Árbol decrépito",
-  "Evaluar árbol",
-  "Raices",
-] as const;
 
 
 
@@ -123,6 +100,7 @@ const GIRSU_KEYWORDS = [
 
 
 type ComplaintWithDetails = Complaint & {
+  phone_number?: string | null;
 
   service: Service | null;
 
@@ -198,15 +176,6 @@ const getArboladoDepartment = (extra: ComplaintExtraData) => {
 
 
 
-const getArboladoLevel = (extra: ComplaintExtraData) => {
-
-  if (typeof extra.level === "string") return extra.level;
-
-  if (typeof extra.nivel === "string") return extra.nivel;
-
-  return "";
-
-};
 
 
 
@@ -247,6 +216,8 @@ const normalizeText = (value: unknown) =>
     .replace(/[\u0300-\u036f]/g, "");
 
 
+
+const onlyDigits = (value: unknown) => String(value ?? "").replace(/\D/g, "");
 
 const normalizeAddressText = (value: unknown) =>
 
@@ -583,7 +554,8 @@ export default function ComplaintsClient() {
 
   );
 
-  const [zoneFilter, setZoneFilter] = useState(() => getParam("zona", "all"));
+  const [complaintNumberFilter, setComplaintNumberFilter] = useState(() => getParam("reclamo"));
+  const [phoneFilter, setPhoneFilter] = useState(() => getParam("telefono"));
 
   const [dateFromFilter, setDateFromFilter] = useState(() =>
 
@@ -601,27 +573,9 @@ export default function ComplaintsClient() {
 
   );
 
-  const [levelFilter, setLevelFilter] = useState(() =>
-
-    getParam("nivel", "all")
-
-  );
-
-  const [descriptionFilter, setDescriptionFilter] = useState(() =>
-
-    getParam("descripcion", "all")
-
-  );
 
 
 
-  useEffect(() => {
-    if (descriptionFilter !== "all" &&
-        !ARBOLADO_DESCRIPTION_OPTIONS.some((option) =>
-          normalizeText(option) === normalizeText(descriptionFilter))) {
-      setDescriptionFilter("all");
-    }
-  }, [descriptionFilter]);
 
   const updateUrlFilters = useCallback(() => {
 
@@ -677,10 +631,12 @@ export default function ComplaintsClient() {
 
 
 
-    if (!isArboladoView && zoneFilter !== "all") {
+    if (complaintNumberFilter.trim()) {
+      params.set("reclamo", complaintNumberFilter.trim());
+    }
 
-      params.set("zona", zoneFilter);
-
+    if (phoneFilter.trim()) {
+      params.set("telefono", phoneFilter.trim());
     }
 
 
@@ -709,19 +665,6 @@ export default function ComplaintsClient() {
 
 
 
-    if (isArboladoView && levelFilter !== "all") {
-
-      params.set("nivel", levelFilter);
-
-    }
-
-
-
-    if (isArboladoView && descriptionFilter !== "all") {
-
-      params.set("descripcion", descriptionFilter);
-
-    }
 
 
 
@@ -759,7 +702,9 @@ export default function ComplaintsClient() {
 
     serviceFilter,
 
-    zoneFilter,
+    complaintNumberFilter,
+
+    phoneFilter,
 
     dateFromFilter,
 
@@ -767,9 +712,6 @@ export default function ComplaintsClient() {
 
     departmentFilter,
 
-    levelFilter,
-
-    descriptionFilter,
 
   ]);
 
@@ -903,11 +845,7 @@ export default function ComplaintsClient() {
 
 
 
-        if (!isArboladoView && zoneFilter !== "all") {
 
-          params.append("zone", zoneFilter);
-
-        }
 
 
 
@@ -1039,8 +977,6 @@ export default function ComplaintsClient() {
 
       serviceFilter,
 
-      zoneFilter,
-
       dateFromFilter,
 
       dateToFilter,
@@ -1089,13 +1025,11 @@ export default function ComplaintsClient() {
 
     setServiceFilter("all");
 
-    setZoneFilter("all");
+    setComplaintNumberFilter("");
+    setPhoneFilter("");
 
     setDepartmentFilter("all");
 
-    setLevelFilter("all");
-
-    setDescriptionFilter("all");
 
   }, [variantFilter]);
 
@@ -1178,13 +1112,14 @@ export default function ComplaintsClient() {
 
       const departmentValue = getArboladoDepartment(extra);
 
-      const levelValue = getArboladoLevel(extra);
 
 
 
       const query = searchTerm.toLowerCase().trim();
 
       const streetNumberQuery = streetNumberFilter.toLowerCase().trim();
+      const complaintNumberQuery = complaintNumberFilter.trim();
+      const phoneQuery = onlyDigits(phoneFilter);
 
 
 
@@ -1226,6 +1161,15 @@ export default function ComplaintsClient() {
 
 
 
+      // Se compara con el número visible de cada tipo de reclamo.
+      // En Arbolado, normalizeComplaintForTable usa arbolado_number.
+      const matchesComplaintNumber =
+        !complaintNumberQuery ||
+        String(complaint.complaint_number ?? "") === complaintNumberQuery;
+
+      const matchesPhone =
+        !phoneQuery || onlyDigits(complaint.phone_number).includes(phoneQuery);
+
       const matchesDepartment =
 
         !isArboladoView ||
@@ -1236,19 +1180,6 @@ export default function ComplaintsClient() {
 
 
 
-      const matchesLevel =
-
-        !isArboladoView || levelFilter === "all" || levelValue === levelFilter;
-
-
-
-      const matchesDescription =
-
-        !isArboladoView ||
-
-        descriptionFilter === "all" ||
-
-        normalizeText(arboladoDescriptionValue) === normalizeText(descriptionFilter);
 
 
 
@@ -1260,11 +1191,11 @@ export default function ComplaintsClient() {
 
         matchesStreetNumber &&
 
-        matchesDepartment &&
+        matchesComplaintNumber &&
 
-        matchesLevel &&
+        matchesPhone &&
 
-        matchesDescription
+        matchesDepartment
 
       );
 
@@ -1292,11 +1223,12 @@ export default function ComplaintsClient() {
 
     streetNumberFilter,
 
+    complaintNumberFilter,
+
+    phoneFilter,
+
     departmentFilter,
 
-    levelFilter,
-
-    descriptionFilter,
 
   ]);
 
@@ -1320,26 +1252,6 @@ export default function ComplaintsClient() {
 
 
 
-  const arboladoLevels = useMemo(() => {
-
-    const values = complaints
-
-      .filter(isArboladoComplaint)
-
-      .map((complaint) => getArboladoLevel(getExtraData(complaint)))
-
-      .filter((value): value is string => !!value);
-
-
-
-    return [...new Set(values)].sort();
-
-  }, [complaints]);
-
-
-
-  // Catálogo cerrado: evita descripciones libres provenientes de importaciones.
-  const arboladoDescriptions = ARBOLADO_DESCRIPTION_OPTIONS;
 
 
   const handleStatusChange = async (
@@ -1402,7 +1314,8 @@ export default function ComplaintsClient() {
 
     setServiceFilter("all");
 
-    setZoneFilter("all");
+    setComplaintNumberFilter("");
+    setPhoneFilter("");
 
     setDateFromFilter("");
 
@@ -1410,9 +1323,6 @@ export default function ComplaintsClient() {
 
     setDepartmentFilter("all");
 
-    setLevelFilter("all");
-
-    setDescriptionFilter("all");
 
 
 
@@ -1439,6 +1349,8 @@ export default function ComplaintsClient() {
         addressFilter ||
 
         streetNumberFilter ||
+        complaintNumberFilter ||
+        phoneFilter ||
 
         statusFilter !== "all" ||
 
@@ -1446,11 +1358,7 @@ export default function ComplaintsClient() {
 
         dateToFilter ||
 
-        departmentFilter !== "all" ||
-
-        levelFilter !== "all" ||
-
-        descriptionFilter !== "all"
+        departmentFilter !== "all"
 
       )
 
@@ -1461,12 +1369,13 @@ export default function ComplaintsClient() {
         addressFilter ||
 
         streetNumberFilter ||
+        complaintNumberFilter ||
+        phoneFilter ||
 
         statusFilter !== "all" ||
 
         serviceFilter !== "all" ||
 
-        zoneFilter !== "all" ||
 
         dateFromFilter ||
 
@@ -1486,13 +1395,13 @@ export default function ComplaintsClient() {
 
       <div className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
 
-        <div className="flex items-center justify-between">
+        <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
-          <div>
+          <div className="min-w-0">
 
-            <h1 className="text-3xl font-bold">Reclamos</h1>
+            <h1 className="text-2xl font-bold sm:text-3xl">Reclamos</h1>
 
-            <p className="mt-2 text-muted-foreground">
+            <p className="mt-2 max-w-full text-sm text-muted-foreground sm:text-base">
 
               Gestión y seguimiento de reclamos ciudadanos
 
@@ -1504,17 +1413,17 @@ export default function ComplaintsClient() {
 
           {canCreateComplaints && (
 
-            <div className="flex flex-wrap items-center justify-end gap-3">
+            <div className="flex w-full min-w-0 flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-3">
 
               <Button
 
                 onClick={() => router.push("/dashboard/complaints/new")}
 
-                className="h-12 rounded-xl bg-[#00A27F] px-6 font-semibold text-white shadow-md transition-all hover:scale-[1.02] hover:bg-[#008568] hover:shadow-lg active:scale-[0.98]"
+                className="h-12 w-full justify-center rounded-xl bg-[#00A27F] px-4 font-semibold text-white shadow-md transition-all hover:scale-[1.02] hover:bg-[#008568] hover:shadow-lg active:scale-[0.98] sm:w-auto sm:px-6"
 
               >
 
-                <Plus className="mr-2 h-5 w-5" />
+                <Plus className="mr-2 h-5 w-5 shrink-0" />
 
                 Nuevo Reclamo
 
@@ -1528,11 +1437,11 @@ export default function ComplaintsClient() {
 
                 onClick={() => router.push("/dashboard/calls/new")}
 
-                className="h-12 rounded-xl border-border bg-card px-6 font-semibold text-card-foreground shadow-sm transition-all hover:scale-[1.02] hover:bg-muted hover:shadow-md active:scale-[0.98]"
+                className="h-12 w-full justify-center rounded-xl border-border bg-card px-4 font-semibold text-card-foreground shadow-sm transition-all hover:scale-[1.02] hover:bg-muted hover:shadow-md active:scale-[0.98] sm:w-auto sm:px-6"
 
               >
 
-                <PhoneForwarded className="mr-2 h-5 w-5" />
+                <PhoneForwarded className="mr-2 h-5 w-5 shrink-0" />
 
                 Registrar consulta derivada
 
@@ -1564,11 +1473,17 @@ export default function ComplaintsClient() {
 
 
 
-            <div className="flex flex-wrap items-end gap-3 xl:flex-nowrap">
+            <div
+              className={`grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-5 [&>div>label]:flex [&>div>label]:h-5 [&>div>label]:items-center [&>div>label]:whitespace-nowrap ${
+                isAdminUser
+                  ? "2xl:grid-cols-[minmax(0,1fr)_minmax(0,2.1fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,0.95fr)_minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]"
+                  : "2xl:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,0.95fr)_minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]"
+              }`}
+            >
 
               {isAdminUser && (
 
-                <div className="flex w-full flex-col gap-1.5 sm:w-[170px] xl:w-[160px]">
+                <div className="flex min-w-0 flex-col gap-1.5">
 
                   <Label htmlFor="variant-filter">Tipo</Label>
 
@@ -1614,7 +1529,7 @@ export default function ComplaintsClient() {
 
 
 
-              <div className="flex w-full flex-col gap-1.5 sm:w-[320px] xl:w-[300px]">
+              <div className="flex min-w-0 flex-col gap-1.5">
 
                 <Label htmlFor="search">Buscar</Label>
 
@@ -1642,7 +1557,7 @@ export default function ComplaintsClient() {
 
                     onChange={(e) => setSearchTerm(e.target.value)}
 
-                    className="h-10 pl-10"
+                    className="h-10 w-full min-w-0 pl-10"
 
                   />
 
@@ -1652,7 +1567,24 @@ export default function ComplaintsClient() {
 
 
 
-              <div className="flex w-full flex-col gap-1.5 sm:w-[190px] xl:w-[165px]">
+
+
+
+
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label htmlFor="complaint-number-filter">N° de reclamo</Label>
+                <Input
+                  id="complaint-number-filter"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Ej.: 4004"
+                  value={complaintNumberFilter}
+                  onChange={(e) => setComplaintNumberFilter(e.target.value.replace(/\D/g, ""))}
+                  className="h-10 w-full min-w-0"
+                />
+              </div>
+
+              <div className="flex min-w-0 flex-col gap-1.5">
 
                 <Label htmlFor="address-filter">Calle</Label>
 
@@ -1666,7 +1598,7 @@ export default function ComplaintsClient() {
 
                   onChange={(e) => setAddressFilter(e.target.value)}
 
-                  className="h-10"
+                  className="h-10 w-full min-w-0"
 
                 />
 
@@ -1674,9 +1606,9 @@ export default function ComplaintsClient() {
 
 
 
-              <div className="flex w-full flex-col gap-1.5 sm:w-[100px] xl:w-[80px]">
+              <div className="flex min-w-0 flex-col gap-1.5">
 
-                <Label htmlFor="street-number-filter">Número</Label>
+                <Label htmlFor="street-number-filter">Número de casa</Label>
 
                 <Input
 
@@ -1688,15 +1620,25 @@ export default function ComplaintsClient() {
 
                   onChange={(e) => setStreetNumberFilter(e.target.value)}
 
-                  className="h-10"
+                  className="h-10 w-full min-w-0"
 
                 />
 
               </div>
 
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <Label htmlFor="phone-filter">Teléfono</Label>
+                <Input
+                  id="phone-filter"
+                  type="tel"
+                  placeholder="Buscar teléfono..."
+                  value={phoneFilter}
+                  onChange={(e) => setPhoneFilter(e.target.value)}
+                  className="h-10 w-full min-w-0"
+                />
+              </div>
 
-
-              <div className="flex w-full flex-col gap-1.5 sm:w-[160px] xl:w-[125px]">
+              <div className="flex min-w-0 flex-col gap-1.5">
 
                 <Label htmlFor="status-filter">Estado</Label>
 
@@ -1732,7 +1674,7 @@ export default function ComplaintsClient() {
 
                 <>
 
-                  <div className="flex w-full flex-col gap-1.5 sm:w-[170px] xl:w-[145px]">
+                  <div className="flex min-w-0 flex-col gap-1.5">
 
                     <Label htmlFor="service-filter">Servicio</Label>
 
@@ -1778,53 +1720,59 @@ export default function ComplaintsClient() {
 
                   </div>
 
-
-
-                  <div className="flex w-full flex-col gap-1.5 sm:w-[150px] xl:w-[115px]">
-
-                    <Label htmlFor="zone-filter">Zona</Label>
-
-                    <Select value={zoneFilter} onValueChange={setZoneFilter}>
-
-                      <SelectTrigger id="zone-filter" className="h-10 w-full">
-
-                        <SelectValue placeholder="Todas" />
-
-                      </SelectTrigger>
-
-
-
-                      <SelectContent>
-
-                        <SelectItem value="all">Todas</SelectItem>
-
-                        {ZONE_OPTIONS.map((zone) => (
-
-                          <SelectItem key={zone} value={zone}>
-
-                            Zona {zone}
-
-                          </SelectItem>
-
-                        ))}
-
-                      </SelectContent>
-
-                    </Select>
-
-                  </div>
-
                 </>
 
               )}
 
 
 
+              <div className="flex min-w-0 flex-col gap-1.5">
+
+                <Label htmlFor="date-from">Desde</Label>
+
+                <Input
+
+                  id="date-from"
+
+                  type="date"
+
+                  value={dateFromFilter}
+
+                  onChange={(e) => setDateFromFilter(e.target.value)}
+
+                  className="h-10 w-full min-w-0"
+
+                />
+
+              </div>
+
+
+
+              <div className="flex min-w-0 flex-col gap-1.5">
+
+                <Label htmlFor="date-to">Hasta</Label>
+
+                <Input
+
+                  id="date-to"
+
+                  type="date"
+
+                  value={dateToFilter}
+
+                  onChange={(e) => setDateToFilter(e.target.value)}
+
+                  className="h-10 w-full min-w-0"
+
+                />
+
+              </div>
+
               {isArboladoView && (
 
                 <>
 
-                  <div className="flex w-full flex-col gap-1.5 sm:w-[160px] xl:w-[135px]">
+                  <div className="flex min-w-0 flex-col gap-1.5">
 
                     <Label htmlFor="department-filter">Depto</Label>
 
@@ -1870,137 +1818,11 @@ export default function ComplaintsClient() {
 
                   </div>
 
-
-
-                  <div className="flex w-full flex-col gap-1.5 sm:w-[140px] xl:w-[120px]">
-
-                    <Label htmlFor="level-filter">Nivel</Label>
-
-                    <Select value={levelFilter} onValueChange={setLevelFilter}>
-
-                      <SelectTrigger id="level-filter" className="h-10 w-full">
-
-                        <SelectValue placeholder="Todos" />
-
-                      </SelectTrigger>
-
-
-
-                      <SelectContent>
-
-                        <SelectItem value="all">Todos</SelectItem>
-
-                        {arboladoLevels.map((item) => (
-
-                          <SelectItem key={item} value={item}>
-
-                            {item}
-
-                          </SelectItem>
-
-                        ))}
-
-                      </SelectContent>
-
-                    </Select>
-
-                  </div>
-
-
-
-                  <div className="flex w-full flex-col gap-1.5 sm:w-[220px] xl:w-[190px]">
-
-                    <Label htmlFor="description-filter">Descripción</Label>
-
-                    <Select
-
-                      value={descriptionFilter}
-
-                      onValueChange={setDescriptionFilter}
-
-                    >
-
-                      <SelectTrigger
-
-                        id="description-filter"
-
-                        className="h-10 w-full"
-
-                      >
-
-                        <SelectValue placeholder="Todas" />
-
-                      </SelectTrigger>
-
-
-
-                      <SelectContent>
-
-                        <SelectItem value="all">Todas</SelectItem>
-
-                        {arboladoDescriptions.map((item) => (
-
-                          <SelectItem key={item} value={item}>
-
-                            {item}
-
-                          </SelectItem>
-
-                        ))}
-
-                      </SelectContent>
-
-                    </Select>
-
-                  </div>
-
                 </>
 
               )}
 
 
-
-              <div className="flex w-full flex-col gap-1.5 sm:w-[150px] xl:w-[130px]">
-
-                <Label htmlFor="date-from">Desde</Label>
-
-                <Input
-
-                  id="date-from"
-
-                  type="date"
-
-                  value={dateFromFilter}
-
-                  onChange={(e) => setDateFromFilter(e.target.value)}
-
-                  className="h-10"
-
-                />
-
-              </div>
-
-
-
-              <div className="flex w-full flex-col gap-1.5 sm:w-[150px] xl:w-[130px]">
-
-                <Label htmlFor="date-to">Hasta</Label>
-
-                <Input
-
-                  id="date-to"
-
-                  type="date"
-
-                  value={dateToFilter}
-
-                  onChange={(e) => setDateToFilter(e.target.value)}
-
-                  className="h-10"
-
-                />
-
-              </div>
 
             </div>
 
