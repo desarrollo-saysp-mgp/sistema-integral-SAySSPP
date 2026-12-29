@@ -6,6 +6,7 @@ import {
   BarChart3,
   Building2,
   ClipboardList,
+  MapPinned,
   Users,
 } from "lucide-react";
 
@@ -160,6 +161,38 @@ export default function RnuClient({
                 className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border bg-background px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-muted sm:w-auto"
               >
                 Ver estadísticas
+              </Link>
+            </div>
+          </article>
+        </section>
+
+        {/* NUEVO: acceso al mapa provincial de procedencias. */}
+        <section className="mt-4">
+          <article className="rounded-2xl border bg-card p-5 shadow-sm">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <MapPinned className="h-5 w-5" />
+                </div>
+
+                <div>
+                  <h2 className="text-lg font-semibold">
+                    Mapa de procedencias
+                  </h2>
+
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Visualizá en el mapa de Argentina de qué provincias provienen
+                    los visitantes de la reserva.
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                href="/dashboard/rnu/mapa-procedencias"
+                onClick={handleNavigation}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border bg-background px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-muted sm:w-auto"
+              >
+                Ver mapa
               </Link>
             </div>
           </article>

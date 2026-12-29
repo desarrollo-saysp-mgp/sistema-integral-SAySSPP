@@ -21,8 +21,22 @@ import { toast } from "sonner";
 
 import type { RnuStatsEntry } from "./page";
 
+type RnuExtraFields = {
+  last_visit_period?: string | null;
+  has_dogs?: boolean | null;
+  dog_sizes?: string[] | null;
+  dog_types?: string[] | null;
+  dog_small_count?: number | null;
+  dog_medium_count?: number | null;
+  dog_large_count?: number | null;
+  dog_pet_count?: number | null;
+  dog_hunting_count?: number | null;
+};
+
+type RnuStatsEntryWithExtra = RnuStatsEntry & RnuExtraFields;
+
 type Props = {
-  initialEntries: RnuStatsEntry[];
+  initialEntries: RnuStatsEntryWithExtra[];
   initialFrom: string;
   initialTo: string;
   initialType: "" | "GENERAL" | "INSTITUCION";
@@ -50,7 +64,29 @@ const REASON_LABELS: Record<string, string> = {
   FOTOGRAFIA_AVISTAJE: "Fotografía / avistaje de aves",
   KAYAK: "Kayak",
   ACAMPE: "Acampe",
+  DEPORTE: "Deporte",
 };
+
+const LAST_VISIT_LABELS: Record<string, string> = {
+  ULTIMO_MES: "En el último mes",
+  ENTRE_1_Y_6_MESES: "Hace 1 a 6 meses",
+  ENTRE_6_Y_12_MESES: "Hace 6 a 12 meses",
+  MAS_DE_1_ANIO: "Hace más de 1 año",
+  NO_RECUERDA: "No recuerda",
+};
+
+const DOG_SIZE_LABELS: Record<string, string> = {
+  CHICO: "Chico",
+  MEDIANO: "Mediano",
+  GRANDE: "Grande",
+};
+
+const DOG_TYPE_LABELS: Record<string, string> = {
+  MASCOTA: "Mascota",
+  CAZA: "Perro de caza",
+};
+
+
 
 const FACILITY_LABELS: Record<string, string> = {
   SUM: "SUM",
@@ -497,8 +533,10 @@ export default function EstadisticasRnuClient({
         ),
       );
 
-    const reasonMap =
-      getCountMap(reasonValues);
+    // Deporte es un motivo más: se muestra aunque todavía no haya ingresos,
+    // sin agregar tarjetas ni cálculos adicionales sobre la base de datos.
+    const reasonMap = getCountMap(reasonValues);
+    reasonMap.Deporte ??= 0;
 
     const facilityValues =
       filteredEntries.flatMap((entry) =>
@@ -543,6 +581,39 @@ export default function EstadisticasRnuClient({
         (entry) =>
           entry.first_visit === null,
       ).length;
+
+    // Todos los indicadores nuevos representan INGRESOS, no cantidad de perros.
+    // Los registros anteriores pueden no tener respuestas nuevas: null no significa "No".
+    const withDogs = generalEntries.filter(entry => entry.has_dogs === true).length;
+    const withoutDogs = generalEntries.filter(entry => entry.has_dogs === false).length;
+    const dogsUnanswered = generalEntries.filter(entry => entry.has_dogs == null).length;
+
+    const lastVisitValues = generalEntries
+      .filter(entry => entry.first_visit === false && Boolean(entry.last_visit_period))
+      .map(entry => LAST_VISIT_LABELS[entry.last_visit_period!] || entry.last_visit_period!);
+    const lastVisitMap = getCountMap(lastVisitValues);
+    // Cantidades reales de ANIMALES, no conteo de ingresos con determinada etiqueta.
+    // Registros anteriores sin cantidades numéricas no se imputan como un perro.
+    const dogsWithCounts = generalEntries.filter(entry =>
+      entry.has_dogs === true &&
+      [entry.dog_small_count, entry.dog_medium_count, entry.dog_large_count,
+       entry.dog_pet_count, entry.dog_hunting_count]
+        .every(value => typeof value === "number" && Number.isInteger(value) && value >= 0)
+    );
+    const dogTotal = dogsWithCounts.reduce((sum, entry) =>
+      sum + Number(entry.dog_small_count) + Number(entry.dog_medium_count) + Number(entry.dog_large_count), 0
+    );
+    const dogSizeCounts: [string, number][] = [
+      ["Chicos", dogsWithCounts.reduce((sum, entry) => sum + Number(entry.dog_small_count), 0)],
+      ["Medianos", dogsWithCounts.reduce((sum, entry) => sum + Number(entry.dog_medium_count), 0)],
+      ["Grandes", dogsWithCounts.reduce((sum, entry) => sum + Number(entry.dog_large_count), 0)],
+    ];
+    const dogTypeCounts: [string, number][] = [
+      ["Mascotas", dogsWithCounts.reduce((sum, entry) => sum + Number(entry.dog_pet_count), 0)],
+      ["Perros de caza", dogsWithCounts.reduce((sum, entry) => sum + Number(entry.dog_hunting_count), 0)],
+    ];
+    const dogCountUnknown = withDogs - dogsWithCounts.length;
+    const dogAverage = dogsWithCounts.length > 0 ? dogTotal / dogsWithCounts.length : 0;
 
     const institutionNames =
       institutionEntries
@@ -600,6 +671,16 @@ export default function EstadisticasRnuClient({
       firstVisitYes,
       firstVisitNo,
       firstVisitUnanswered,
+      withDogs,
+      withoutDogs,
+      dogsUnanswered,
+      lastVisits: sortCountMap(lastVisitMap),
+      dogSizes: dogSizeCounts,
+      dogTypes: dogTypeCounts,
+      dogTotal,
+      dogAverage,
+      dogCountUnknown,
+      dogsWithCountRecords: dogsWithCounts.length,
 
       visitorsByDay:
         Object.entries(dayMap).sort(
@@ -794,6 +875,31 @@ export default function EstadisticasRnuClient({
             "Instituciones",
             stats.institutionCount,
             `${stats.institutionVisitors} personas`,
+          ],
+          [
+            "Ingresos con perros",
+            stats.withDogs,
+            "Ingresos generales (no cantidad de perros)",
+          ],
+          [
+            "Ingresos sin perros",
+            stats.withoutDogs,
+            "Respuestas No registradas",
+          ],
+          [
+            "Sin dato de perros",
+            stats.dogsUnanswered,
+            "Incluye registros históricos",
+          ],
+          [
+            "Total de perros",
+            stats.dogTotal,
+            "Animales con cantidad registrada",
+          ],
+          [
+            "Ingresos sin cantidad detallada",
+            stats.dogCountUnknown,
+            "Con perros, pero sin cantidad histórica",
           ],
         ],
         theme: "grid",
@@ -1061,6 +1167,18 @@ export default function EstadisticasRnuClient({
         {
           title: "Motivos de ingreso",
           items: stats.reasons,
+        },
+        {
+          title: "Cuándo fue la última visita",
+          items: stats.lastVisits,
+        },
+        {
+          title: "Cantidad de perros por tamaño",
+          items: stats.dogSizes,
+        },
+        {
+          title: "Cantidad de perros por tipo",
+          items: stats.dogTypes,
         },
         {
           title: "Medios de ingreso",
@@ -1510,6 +1628,7 @@ export default function EstadisticasRnuClient({
         )}
       </section>
 
+      {/* Las dos preguntas sobre visitas se presentan juntas. */}
       <section className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
         <article className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="text-lg font-semibold">
@@ -1543,12 +1662,20 @@ export default function EstadisticasRnuClient({
           </div>
         </article>
 
+        <RankingCard
+          title="Última visita a la reserva"
+          items={stats.lastVisits}
+        />
+      </section>
+
+      {/* Distribución: un solo bloque compacto para no romper el flujo. */}
+      <section className="mt-5">
         <article className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
           <h2 className="text-lg font-semibold">
             Distribución de visitantes
           </h2>
 
-          <div className="mt-5 space-y-4">
+          <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div>
               <div className="mb-2 flex justify-between gap-2 text-sm">
                 <span>
@@ -1608,6 +1735,7 @@ export default function EstadisticasRnuClient({
         </article>
       </section>
 
+      {/* Todos los temas forman parte de las mismas estadísticas. */}
       <section className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <RankingCard
           title="Motivos de ingreso"
@@ -1638,15 +1766,59 @@ export default function EstadisticasRnuClient({
           title="Actividades institucionales"
           items={stats.activities}
         />
+
+        <RankingCard
+          title="Cantidad de perros por tamaño"
+          items={stats.dogSizes}
+        />
+
+        <RankingCard
+          title="Cantidad de perros por tipo"
+          items={stats.dogTypes}
+        />
       </section>
+
+      {/* Resumen integrado: registros con perros y cantidad real de animales son conceptos diferentes. */}
+      <section className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          title="Ingresos con perros"
+          value={stats.withDogs}
+          subtitle="Registros con respuesta Sí"
+          icon={Users}
+        />
+        <StatCard
+          title="Total de perros"
+          value={stats.dogTotal}
+          subtitle="Animales con cantidad registrada"
+          icon={Users}
+        />
+        <StatCard
+          title="Sin perros"
+          value={stats.withoutDogs}
+          subtitle="Registros con respuesta No"
+          icon={ClipboardList}
+        />
+        <StatCard
+          title="Sin cantidad detallada"
+          value={stats.dogCountUnknown}
+          subtitle="Ingresos con perros de registros anteriores"
+          icon={ClipboardList}
+        />
+      </section>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Promedio de perros por ingreso con cantidad detallada: {stats.dogsWithCountRecords > 0
+          ? stats.dogAverage.toLocaleString("es-AR", { maximumFractionDigits: 2 })
+          : "Sin datos"}. Ingresos sin respuesta sobre perros: {stats.dogsUnanswered}.
+      </p>
 
       <section className="mt-5 rounded-2xl border bg-muted/30 p-4">
         <div className="flex items-start gap-3">
           <MapPin className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
-
           <p className="text-sm text-muted-foreground">
             Las estadísticas cambian automáticamente al modificar el tipo de
             ingreso o el rango de fechas. El PDF respeta los filtros aplicados.
+            Los indicadores de ingresos cuentan registros; los gráficos de tamaños y tipos
+            cuentan animales. Los registros antiguos sin cantidades quedan separados.
           </p>
         </div>
       </section>
