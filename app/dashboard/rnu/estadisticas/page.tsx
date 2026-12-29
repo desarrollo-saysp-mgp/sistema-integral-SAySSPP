@@ -17,6 +17,16 @@ export type RnuStatsEntry = {
   institution_name: string | null;
   activities: string[] | null;
   behavior: string | null;
+
+  // Datos nuevos de los ingresos generales RNU.
+  // En los registros históricos estos campos pueden ser null.
+  last_visit_period: string | null;
+  has_dogs: boolean | null;
+  dog_small_count: number | null;
+  dog_medium_count: number | null;
+  dog_large_count: number | null;
+  dog_pet_count: number | null;
+  dog_hunting_count: number | null;
 };
 
 type RnuEstadisticasPageProps = {
@@ -71,12 +81,11 @@ export default async function RnuEstadisticasPage({
     redirect("/login");
   }
 
-  const { data: profile, error: profileError } =
-    await supabase
-      .from("users")
-      .select("role, email")
-      .eq("id", user.id)
-      .single();
+  const { data: profile, error: profileError } = await supabase
+    .from("users")
+    .select("role, email")
+    .eq("id", user.id)
+    .single();
 
   if (profileError || !profile) {
     redirect("/login");
@@ -88,18 +97,11 @@ export default async function RnuEstadisticasPage({
     .trim()
     .toLowerCase();
 
-  const isLucasBelliardo =
-    userEmail === LUCAS_BELLIARDO_EMAIL;
+  const isLucasBelliardo = userEmail === LUCAS_BELLIARDO_EMAIL;
 
-  const allowedRoles = [
-    "admin",
-    "adminlectura",
-    "rnu",
-  ];
+  const allowedRoles = ["admin", "adminlectura", "rnu"];
 
-  const canAccess =
-    allowedRoles.includes(userRole) ||
-    isLucasBelliardo;
+  const canAccess = allowedRoles.includes(userRole) || isLucasBelliardo;
 
   if (!canAccess) {
     redirect("/dashboard/accesos");
@@ -110,14 +112,10 @@ export default async function RnuEstadisticasPage({
   const showAllHistory = params.historico === "1";
 
   const rawFrom =
-    typeof params.desde === "string"
-      ? params.desde.trim()
-      : "";
+    typeof params.desde === "string" ? params.desde.trim() : "";
 
   const rawTo =
-    typeof params.hasta === "string"
-      ? params.hasta.trim()
-      : "";
+    typeof params.hasta === "string" ? params.hasta.trim() : "";
 
   const dateFrom = showAllHistory
     ? rawFrom
@@ -128,79 +126,65 @@ export default async function RnuEstadisticasPage({
     : rawTo || getArgentinaDate();
 
   const rawType =
-    typeof params.tipo === "string"
-      ? params.tipo.trim()
-      : "";
+    typeof params.tipo === "string" ? params.tipo.trim() : "";
 
   const entryType =
-    rawType === "GENERAL" ||
-    rawType === "INSTITUCION"
-      ? rawType
-      : "";
+    rawType === "GENERAL" || rawType === "INSTITUCION" ? rawType : "";
 
   const entries: RnuStatsEntry[] = [];
 
   let from = 0;
 
   while (true) {
-    let query = supabase
-      .from("rnu_entries")
-      .select(`
-        id,
-        entry_type,
-        entry_date,
-        visitor_count,
-        province_locality,
-        transport_type,
-        first_visit,
-        entry_reasons,
-        facilities,
-        institution_name,
-        activities,
-        behavior
-      `);
+    let query = supabase.from("rnu_entries").select(`
+      id,
+      entry_type,
+      entry_date,
+      visitor_count,
+      province_locality,
+      transport_type,
+      first_visit,
+      entry_reasons,
+      facilities,
+      institution_name,
+      activities,
+      behavior,
+      last_visit_period,
+      has_dogs,
+      dog_small_count,
+      dog_medium_count,
+      dog_large_count,
+      dog_pet_count,
+      dog_hunting_count
+    `);
 
     if (dateFrom) {
-      query = query.gte(
-        "entry_date",
-        dateFrom,
-      );
+      query = query.gte("entry_date", dateFrom);
     }
 
     if (dateTo) {
-      query = query.lte(
-        "entry_date",
-        dateTo,
-      );
+      query = query.lte("entry_date", dateTo);
     }
 
     if (entryType) {
-      query = query.eq(
-        "entry_type",
-        entryType,
-      );
+      query = query.eq("entry_type", entryType);
     }
 
     const { data, error } = await query
-      .order("entry_date", {
-        ascending: true,
-      })
-      .range(
-        from,
-        from + PAGE_SIZE - 1,
-      );
+      .order("entry_date", { ascending: true })
+      // Desempate estable para que una página no duplique ni omita
+      // ingresos que comparten la misma fecha.
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
 
     if (error) {
-      console.error(
-        "Error al obtener estadísticas RNU:",
-        error,
-      );
+      console.error("Error al obtener estadísticas RNU:", error);
 
-      break;
+      // No mostrar estadísticas parciales como si fueran correctas.
+      throw new Error("No se pudieron cargar las estadísticas RNU.");
     }
 
-    const batch =
-      (data ?? []) as RnuStatsEntry[];
+    const batch = (data ?? []) as RnuStatsEntry[];
 
     entries.push(...batch);
 

@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import {
+  useRef,
   useState,
   useTransition,
 } from "react";
 import {
   ArrowLeft,
+  AlertCircle,
   Bike,
   Car,
   CheckCircle2,
@@ -72,6 +74,10 @@ const REASON_OPTIONS = [
     value: "ACAMPE",
     label: "Acampe",
   },
+  {
+    value: "DEPORTE",
+    label: "Deporte",
+  },
 ];
 
 const FACILITY_OPTIONS = [
@@ -86,6 +92,56 @@ const FACILITY_OPTIONS = [
 ];
 
 const QUICK_VISITOR_COUNTS = [1, 2, 3, 4, 5];
+
+// Períodos aproximados: sin necesidad de pedir una fecha exacta.
+const LAST_VISIT_OPTIONS = [
+  { value: "ULTIMO_MES", label: "En el último mes" },
+  { value: "ENTRE_1_Y_6_MESES", label: "Hace 1 a 6 meses" },
+  { value: "ENTRE_6_Y_12_MESES", label: "Hace 6 a 12 meses" },
+  { value: "MAS_DE_1_ANIO", label: "Hace más de 1 año" },
+  { value: "NO_RECUERDA", label: "No recuerda" },
+];
+
+type DogSize = "CHICO" | "MEDIANO" | "GRANDE";
+type DogCounters = Record<DogSize, number> & { CAZA: number };
+
+const DOG_SIZE_OPTIONS: { value: DogSize; label: string }[] = [
+  { value: "CHICO", label: "Chicos" },
+  { value: "MEDIANO", label: "Medianos" },
+  { value: "GRANDE", label: "Grandes" },
+];
+
+function emptyDogCounters(): DogCounters {
+  return { CHICO: 0, MEDIANO: 0, GRANDE: 0, CAZA: 0 };
+}
+
+// Evita guardar valores vacíos o respuestas genéricas que no permiten
+// identificar la procedencia real en el mapa de visitantes.
+function isMissingOrigin(value: string): boolean {
+  const normalized = value
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+
+  return (
+    !normalized ||
+    [
+      "sin especificar",
+      "sin especificacion",
+      "sin dato",
+      "sin datos",
+      "no especificado",
+      "no especificada",
+      "no recuerda",
+      "s/d",
+      "sd",
+      "-",
+      "—",
+    ].includes(normalized)
+  );
+}
 
 function getCurrentDate() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -111,11 +167,20 @@ export default function NuevoIngresoRnuPage() {
   const [visitorCount, setVisitorCount] = useState(1);
 
   const [provinceLocality, setProvinceLocality] = useState("");
+  const originFieldRef = useRef<HTMLDivElement>(null);
+  const [showOriginAlert, setShowOriginAlert] = useState(false);
   const [transportType, setTransportType] = useState("");
 
   const [firstVisit, setFirstVisit] = useState<boolean | null>(
     null,
   );
+
+  const [lastVisitPeriod, setLastVisitPeriod] = useState("");
+  const [hasDogs, setHasDogs] = useState<boolean | null>(null);
+  // Una sola fuente de verdad: las mascotas son el total menos los de caza.
+  const [dogCounters, setDogCounters] = useState<DogCounters>(emptyDogCounters);
+  const totalDogs = dogCounters.CHICO + dogCounters.MEDIANO + dogCounters.GRANDE;
+  const petDogs = totalDogs - dogCounters.CAZA;
 
   const [entryReasons, setEntryReasons] = useState<string[]>([]);
   const [facilities, setFacilities] = useState<string[]>([]);
@@ -136,6 +201,37 @@ export default function NuevoIngresoRnuPage() {
     setFirstVisit((current) =>
       current === value ? null : value,
     );
+    // La respuesta anterior nunca debe quedar asociada a una primera visita.
+    setLastVisitPeriod("");
+  }
+
+  function toggleDogs(value: boolean) {
+    setHasDogs((current) => (current === value ? null : value));
+    setDogCounters(emptyDogCounters());
+  }
+
+  function changeDogSize(size: DogSize, delta: number) {
+    setDogCounters((current) => {
+      const nextSize = Math.max(0, current[size] + delta);
+      const nextTotal = current.CHICO + current.MEDIANO + current.GRANDE
+        - current[size] + nextSize;
+      return {
+        ...current,
+        [size]: nextSize,
+        // Reducir el total nunca puede dejar más perros de caza que perros.
+        CAZA: Math.min(current.CAZA, nextTotal),
+      };
+    });
+  }
+
+  function changeHuntingDogs(delta: number) {
+    setDogCounters((current) => {
+      const currentTotal = current.CHICO + current.MEDIANO + current.GRANDE;
+      return {
+        ...current,
+        CAZA: Math.min(currentTotal, Math.max(0, current.CAZA + delta)),
+      };
+    });
   }
 
   function toggleReason(value: string) {
@@ -171,6 +267,9 @@ export default function NuevoIngresoRnuPage() {
     setProvinceLocality("");
     setTransportType("");
     setFirstVisit(null);
+    setLastVisitPeriod("");
+    setHasDogs(null);
+    setDogCounters(emptyDogCounters());
     setEntryReasons([]);
     setFacilities([]);
     setObservations("");
@@ -181,6 +280,19 @@ export default function NuevoIngresoRnuPage() {
     setSuccessMessage("Ingreso registrado correctamente.");
   }
 
+  function returnToOriginField() {
+    setShowOriginAlert(false);
+    window.requestAnimationFrame(() => {
+      originFieldRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+      originFieldRef.current
+        ?.querySelector<HTMLInputElement>("input, [role='combobox']")
+        ?.focus({ preventScroll: true });
+    });
+  }
+
   function handleSave() {
     if (isPending) {
       return;
@@ -188,6 +300,17 @@ export default function NuevoIngresoRnuPage() {
 
     setErrorMessage("");
     setSuccessMessage("");
+
+    // Validación inmediata antes de llamar a Supabase.
+    if (isMissingOrigin(provinceLocality)) {
+      setShowOriginAlert(true);
+      return;
+    }
+
+    if (hasDogs === true && totalDogs === 0) {
+      setErrorMessage("Indicá al menos un perro por tamaño o seleccioná No.");
+      return;
+    }
 
     startTransition(async () => {
       try {
@@ -198,6 +321,25 @@ export default function NuevoIngresoRnuPage() {
           provinceLocality,
           transportType,
           firstVisit,
+          lastVisitPeriod,
+          hasDogs,
+          dogSizes: hasDogs === true
+            ? DOG_SIZE_OPTIONS.filter((option) => dogCounters[option.value] > 0)
+                .map((option) => option.value)
+            : [],
+          dogTypes: hasDogs === true
+            ? [petDogs > 0 ? "MASCOTA" : "", dogCounters.CAZA > 0 ? "CAZA" : ""]
+                .filter(Boolean)
+            : [],
+          dogCounts: hasDogs === true
+            ? {
+                CHICO: dogCounters.CHICO,
+                MEDIANO: dogCounters.MEDIANO,
+                GRANDE: dogCounters.GRANDE,
+                MASCOTA: petDogs,
+                CAZA: dogCounters.CAZA,
+              }
+            : undefined,
           entryReasons,
           facilities,
           observations,
@@ -213,11 +355,14 @@ export default function NuevoIngresoRnuPage() {
           });
         }
       } catch (error) {
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "No se pudo guardar el ingreso.",
-        );
+        const message = error instanceof Error
+          ? error.message
+          : "No se pudo guardar el ingreso.";
+        if (message.toLowerCase().includes("procedencia")) {
+          setShowOriginAlert(true);
+        } else {
+          setErrorMessage(message);
+        }
       }
     });
   }
@@ -251,6 +396,44 @@ export default function NuevoIngresoRnuPage() {
           </div>
         </div>
       </section>
+
+      {showOriginAlert ? (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="origin-alert-title"
+          aria-describedby="origin-alert-description"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") returnToOriginField();
+          }}
+        >
+          <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-background p-6 shadow-2xl sm:p-8">
+            <div className="flex flex-col items-center text-center">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <AlertCircle className="h-11 w-11" />
+              </div>
+              <h2 id="origin-alert-title" className="mt-5 text-2xl font-bold tracking-tight">
+                Seleccioná una procedencia válida
+              </h2>
+              <p id="origin-alert-description" className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base">
+                Escribí la localidad y elegí una opción del desplegable. Escribir el nombre sin seleccionarlo no confirma la procedencia y no permite guardar el ingreso.
+              </p>
+              <p className="mt-2 text-sm font-medium text-amber-700">
+                Así guardamos una procedencia normalizada para el mapa.
+              </p>
+              <button
+                type="button"
+                autoFocus
+                onClick={returnToOriginField}
+                className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-5 text-base font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+              >
+                Ir a seleccionar procedencia
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {successMessage ? (
         <div
@@ -449,14 +632,20 @@ export default function NuevoIngresoRnuPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+        <section
+          ref={originFieldRef}
+          className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6"
+        >
           <h2 className="text-lg font-semibold">
-            Procedencia
+            Procedencia <span className="text-red-600" aria-hidden="true">*</span>
           </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Obligatoria. Escribí para buscar y seleccioná la localidad en la lista; no se acepta texto libre.
+          </p>
 
           <div className="mt-4">
             <label className="mb-2 block text-sm font-medium">
-              Provincia / localidad
+              Provincia / localidad <span className="text-red-600">(obligatorio)</span>
             </label>
 
             <LocalidadSelector
@@ -496,6 +685,34 @@ export default function NuevoIngresoRnuPage() {
               No
             </button>
           </div>
+          {firstVisit === false ? (
+            <div className="mt-5 border-t pt-5">
+              <h3 className="text-base font-semibold">
+                ¿Cuándo fue la última vez que visitó la reserva?
+              </h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Seleccioná un período aproximado con un toque.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {LAST_VISIT_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={lastVisitPeriod === option.value}
+                    onClick={() => setLastVisitPeriod((current) =>
+                      current === option.value ? "" : option.value
+                    )}
+                    className={`min-h-14 rounded-xl border px-4 py-3 text-left text-base font-medium transition ${lastVisitPeriod === option.value
+                      ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-600/20"
+                      : "bg-background hover:bg-muted"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </section>
 
         <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
@@ -529,6 +746,106 @@ export default function NuevoIngresoRnuPage() {
               );
             })}
           </div>
+        </section>
+
+        <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">
+          <h2 className="text-lg font-semibold">
+            ¿Ingresa con perros?
+          </h2>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              aria-pressed={hasDogs === true}
+              onClick={() => toggleDogs(true)}
+              className={`min-h-14 rounded-xl border px-4 text-base font-semibold transition ${hasDogs === true
+                ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-600/20"
+                : "bg-background hover:bg-muted"
+              }`}
+            >
+              Sí
+            </button>
+            <button
+              type="button"
+              aria-pressed={hasDogs === false}
+              onClick={() => toggleDogs(false)}
+              className={`min-h-14 rounded-xl border px-4 text-base font-semibold transition ${hasDogs === false
+                ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-600/20"
+                : "bg-background hover:bg-muted"
+              }`}
+            >
+              No
+            </button>
+          </div>
+
+          {hasDogs === true ? (
+            <div className="mt-5 space-y-5 border-t pt-5">
+              <div>
+                <h3 className="text-base font-semibold">Cantidad de perros por tamaño</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Sumá o restá cada tamaño con un toque.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {DOG_SIZE_OPTIONS.map((option) => (
+                    <div key={option.value} className="flex items-center justify-between gap-3 rounded-xl border bg-background p-3 sm:px-4">
+                      <span className="text-base font-medium">{option.label}</span>
+                      <div className="flex items-center gap-2 sm:gap-3">
+                        <button type="button" aria-label={`Restar perros ${option.label.toLowerCase()}`}
+                          disabled={dogCounters[option.value] === 0}
+                          onClick={() => changeDogSize(option.value, -1)}
+                          className="flex h-11 w-11 items-center justify-center rounded-xl border transition hover:bg-muted disabled:opacity-40">
+                          <Minus className="h-5 w-5" />
+                        </button>
+                        <span aria-live="polite" className="min-w-8 text-center text-xl font-bold tabular-nums">
+                          {dogCounters[option.value]}
+                        </span>
+                        <button type="button" aria-label={`Agregar perros ${option.label.toLowerCase()}`}
+                          onClick={() => changeDogSize(option.value, 1)}
+                          className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-600 bg-emerald-600 text-white transition hover:bg-emerald-700">
+                          <Plus className="h-5 w-5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+                <span className="font-semibold">Total de perros</span>
+                <strong className="text-2xl tabular-nums">{totalDogs}</strong>
+              </div>
+
+              <div>
+                <h3 className="text-base font-semibold">Tipo de perros</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Indicá cuántos son perros de caza. El resto se cuenta automáticamente como mascota.
+                </p>
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border bg-background p-3 sm:px-4">
+                  <span className="font-medium">Perros de caza</span>
+                  <div className="flex items-center gap-2 sm:gap-3">
+                    <button type="button" aria-label="Restar perro de caza"
+                      disabled={dogCounters.CAZA === 0}
+                      onClick={() => changeHuntingDogs(-1)}
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border hover:bg-muted disabled:opacity-40">
+                      <Minus className="h-5 w-5" />
+                    </button>
+                    <span aria-live="polite" className="min-w-8 text-center text-xl font-bold tabular-nums">
+                      {dogCounters.CAZA}
+                    </span>
+                    <button type="button" aria-label="Agregar perro de caza"
+                      disabled={dogCounters.CAZA >= totalDogs}
+                      onClick={() => changeHuntingDogs(1)}
+                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40">
+                      <Plus className="h-5 w-5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center justify-between rounded-xl border bg-muted/30 px-4 py-3">
+                  <span className="font-medium">Mascotas</span>
+                  <strong className="text-xl tabular-nums">{petDogs}</strong>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </section>
 
         <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-6">

@@ -55,6 +55,7 @@ const REASON_LABELS: Record<string, string> = {
     "Fotografía / avistaje de aves",
   KAYAK: "Kayak",
   ACAMPE: "Acampe",
+  DEPORTE: "Deporte",
 };
 
 const TRANSPORT_LABELS: Record<string, string> = {
@@ -761,8 +762,19 @@ export default function RegistrosRnuClient({
           </div>
 
           {/* PC GRANDE */}
-          <div className="hidden overflow-hidden rounded-2xl border bg-card shadow-sm xl:block">
-            <table className="w-full border-collapse text-sm">
+          <div className="hidden overflow-x-auto rounded-2xl border bg-card shadow-sm xl:block">
+            <table className="w-full min-w-[960px] table-fixed border-collapse text-sm">
+              <colgroup>
+                <col className="w-[10%]" />
+                <col className="w-[6%]" />
+                <col className="w-[8%]" />
+                <col className="w-[5%]" />
+                <col className="w-[18%]" />
+                <col className="w-[9%]" />
+                <col className="w-[16%]" />
+                <col className="w-[14%]" />
+                <col className="w-[14%]" />
+              </colgroup>
               <thead className="bg-muted/50">
                 <tr className="border-b text-left">
                   <th className="px-4 py-3">
@@ -841,7 +853,7 @@ export default function RegistrosRnuClient({
                           }
                         </td>
 
-                        <td className="px-4 py-4">
+                        <td className="whitespace-normal break-words px-3 py-4">
                           {entry.province_locality ||
                             "—"}
                         </td>
@@ -854,7 +866,7 @@ export default function RegistrosRnuClient({
                               )}
                         </td>
 
-                        <td className="max-w-[220px] px-4 py-4">
+                        <td className="whitespace-normal break-words px-3 py-4">
                           {isInstitution
                             ? "—"
                             : getReasonLabel(
@@ -862,15 +874,15 @@ export default function RegistrosRnuClient({
                               )}
                         </td>
 
-                        <td className="px-4 py-4">
+                        <td className="whitespace-normal break-words px-3 py-4">
                           {isInstitution
                             ? entry.institution_name ||
                               "—"
                             : "—"}
                         </td>
 
-                        <td className="px-4 py-4">
-                          <div className="flex justify-end gap-1">
+                        <td className="px-2 py-4">
+                          <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                             <Link
                               href={`/dashboard/rnu/registros/${entry.id}`}
                               title="Ver detalle"
